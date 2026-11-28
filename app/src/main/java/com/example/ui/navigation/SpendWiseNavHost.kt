@@ -50,6 +50,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -251,9 +252,11 @@ fun SpendWiseRootApp(
                                         )
                                     },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
                                         selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                     ),
                                     modifier = Modifier.testTag("nav_tab_${tab.route}")
                                 )
@@ -299,6 +302,11 @@ fun SpendWiseRootApp(
                                     )
                                 },
                                 label = { Text(tab.label) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                ),
                                 modifier = Modifier.testTag("rail_tab_${tab.route}")
                             )
                         }
@@ -424,6 +432,7 @@ fun SpendWiseRootApp(
                                 categories = categories,
                                 settings = settings,
                                 balanceHealth = balanceHealth,
+                                overallMonthlyBudget = homeState.overallMonthlyBudget,
                                 onSave = { tx ->
                                     viewModel.saveTransaction(tx) { navController.popBackStack() }
                                 },
@@ -439,6 +448,7 @@ fun SpendWiseRootApp(
                                 categories = categories,
                                 settings = settings,
                                 balanceHealth = balanceHealth,
+                                overallMonthlyBudget = homeState.overallMonthlyBudget,
                                 onSave = { tx ->
                                     viewModel.saveTransaction(tx) { navController.popBackStack() }
                                 },
@@ -466,6 +476,7 @@ fun SpendWiseRootApp(
                                     categories = categories,
                                     settings = settings,
                                     balanceHealth = balanceHealth,
+                                    overallMonthlyBudget = homeState.overallMonthlyBudget,
                                     onSave = { tx ->
                                         viewModel.saveTransaction(tx) { navController.popBackStack() }
                                     },

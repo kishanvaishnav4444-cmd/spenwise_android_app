@@ -174,7 +174,11 @@ fun CategoriesScreen(
                                 )
                             }
                             IconButton(onClick = { editingCategory = cat }) {
-                                Icon(Icons.Rounded.Edit, contentDescription = "Edit ${cat.name}")
+                                Icon(
+                                    Icons.Rounded.Edit,
+                                    contentDescription = "Edit ${cat.name}",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
                             }
                             IconButton(
                                 onClick = {

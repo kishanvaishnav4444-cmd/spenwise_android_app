@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -51,7 +52,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -60,6 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.TransactionEntity
@@ -77,32 +87,126 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 
 /**
- * Branded SpendWise logo with crisp rounded borders & subtle shadow elevation.
+ * Branded SpendWise logo with crisp rounded borders & dynamic palette-reactive gradient background.
  */
 @Composable
 fun SpendWiseLogoBadge(
     modifier: Modifier = Modifier,
     size: Dp = 84.dp,
     cornerRadius: Dp = 24.dp,
-    borderColor: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+    borderColor: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
     borderWidth: Dp = 2.dp,
     shadowElevation: Dp = 6.dp
 ) {
+    val semantic = SpendWiseThemeExtras.colors
+    val badgeGradient = Brush.linearGradient(
+        colors = listOf(
+            semantic.heroGradientStart,
+            semantic.heroGradientMid,
+            semantic.heroGradientEnd
+        )
+    )
+    val emblemLight = Color(0xFFFFF6DE)
+    val emblemGold = Color(0xFFF3D08A)
+
     Surface(
         modifier = modifier.size(size),
         shape = RoundedCornerShape(cornerRadius),
         border = BorderStroke(borderWidth, borderColor),
         shadowElevation = shadowElevation,
-        color = Color(0xFF0B4030)
+        color = Color.Transparent
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_spendwise_icon_clean),
-            contentDescription = "SpendWise app logo",
-            contentScale = ContentScale.Crop,
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(RoundedCornerShape(cornerRadius))
-        )
+                .background(badgeGradient),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = this.size.width
+                val h = this.size.height
+                val strokeW = w * 0.068f
+                val emblemBrush = Brush.linearGradient(
+                    colors = listOf(emblemLight, emblemGold),
+                    start = Offset(w * 0.15f, h * 0.15f),
+                    end = Offset(w * 0.85f, h * 0.85f)
+                )
+
+                // Subtle soft radial highlight in top-left
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.10f),
+                    radius = w * 0.48f,
+                    center = Offset(w * 0.25f, h * 0.22f)
+                )
+
+                // Rounded wallet silhouette
+                val walletLeft = w * 0.18f
+                val walletTop = h * 0.30f
+                val walletW = w * 0.60f
+                val walletH = h * 0.50f
+                drawRoundRect(
+                    brush = emblemBrush,
+                    topLeft = Offset(walletLeft, walletTop),
+                    size = Size(walletW, walletH),
+                    cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
+                    style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+
+                // Wallet clasp pill on right side
+                val claspLeft = walletLeft + walletW * 0.64f
+                val claspTop = walletTop + walletH * 0.36f
+                drawRoundRect(
+                    color = semantic.heroGradientMid,
+                    topLeft = Offset(claspLeft, claspTop),
+                    size = Size(w * 0.24f, walletH * 0.30f),
+                    cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
+                )
+                drawRoundRect(
+                    brush = emblemBrush,
+                    topLeft = Offset(claspLeft, claspTop),
+                    size = Size(w * 0.24f, walletH * 0.30f),
+                    cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
+                    style = Stroke(width = strokeW * 0.85f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+
+                // Rising financial trend arrow cutting cleanly up-right
+                val arrowPath = Path().apply {
+                    moveTo(w * 0.26f, h * 0.72f)
+                    lineTo(w * 0.45f, h * 0.52f)
+                    lineTo(w * 0.54f, h * 0.60f)
+                    lineTo(w * 0.79f, h * 0.24f)
+                }
+                drawPath(
+                    path = arrowPath,
+                    brush = emblemBrush,
+                    style = Stroke(width = strokeW * 1.05f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+
+                // Arrow head
+                val headPath = Path().apply {
+                    moveTo(w * 0.66f, h * 0.23f)
+                    lineTo(w * 0.80f, h * 0.22f)
+                    lineTo(w * 0.78f, h * 0.37f)
+                }
+                drawPath(
+                    path = headPath,
+                    brush = emblemBrush,
+                    style = Stroke(width = strokeW * 1.05f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+
+            // Crisp INR rupee accent at top-left inside the badge
+            Text(
+                text = "₹",
+                color = emblemLight,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = (size.value * 0.24f).sp,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = size * 0.21f, top = size * 0.13f)
+            )
+        }
     }
 }
 
@@ -199,7 +303,8 @@ fun PeriodSwitcherBar(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                        contentDescription = "Previous period"
+                        contentDescription = "Previous period",
+                        tint = MaterialTheme.colorScheme.primary
                     )
                 }
 
@@ -241,7 +346,8 @@ fun PeriodSwitcherBar(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = "Next period"
+                        contentDescription = "Next period",
+                        tint = MaterialTheme.colorScheme.primary
                     )
                 }
             }

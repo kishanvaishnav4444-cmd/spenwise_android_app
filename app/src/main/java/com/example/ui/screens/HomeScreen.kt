@@ -152,7 +152,8 @@ fun HomeScreen(
                     ) {
                         Icon(
                             imageVector = if (hideBalances) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = if (hideBalances) "Show balances" else "Hide balances"
+                            contentDescription = if (hideBalances) "Show balances" else "Hide balances",
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                     Surface(
@@ -193,7 +194,8 @@ fun HomeScreen(
                     overallMonthlyBudget = state.overallMonthlyBudget,
                     hideBalances = hideBalances,
                     trimDecimals = trimDecimals,
-                    onOpenBudgets = onOpenBudgets
+                    onOpenBudgets = onOpenBudgets,
+                    onAddIncomeClick = onAddIncomeClick
                 )
             }
         }
@@ -210,8 +212,9 @@ fun HomeScreen(
             }
         }
 
-        // Low Money / Insufficient Money Indicator Banner
+        // Low Money / Insufficient Money Indicator Banner (only when user actually tracks wallet income)
         if (state.settings.warnOnInsufficientBalance &&
+            state.balanceHealth.totalIncomePaise > 0L &&
             (state.balanceHealth.status == BalanceStatus.LOW || state.balanceHealth.status == BalanceStatus.INSUFFICIENT)
         ) {
             item(key = "balance_alert_banner") {
@@ -588,7 +591,8 @@ private fun HeroSummaryCard(
     overallMonthlyBudget: BudgetProgress?,
     hideBalances: Boolean,
     trimDecimals: Boolean,
-    onOpenBudgets: () -> Unit
+    onOpenBudgets: () -> Unit,
+    onAddIncomeClick: () -> Unit
 ) {
     val semantic = SpendWiseThemeExtras.colors
     val gradient = Brush.linearGradient(
@@ -627,10 +631,34 @@ private fun HeroSummaryCard(
                 Text(
                     text = heroTitle,
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color.White.copy(alpha = 0.82f)
+                    color = Color.White.copy(alpha = 0.86f)
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (balanceHealth.status == BalanceStatus.LOW || balanceHealth.status == BalanceStatus.INSUFFICIENT) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (useBudgetFallback) {
+                        val budgetAlert = overallMonthlyBudget?.alertState
+                        if (budgetAlert == BudgetAlertState.WARNING || budgetAlert == BudgetAlertState.EXCEEDED) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (budgetAlert == BudgetAlertState.EXCEEDED) {
+                                    Color(0xFFEF4444).copy(alpha = 0.34f)
+                                } else {
+                                    Color(0xFFF59E0B).copy(alpha = 0.34f)
+                                }
+                            ) {
+                                Text(
+                                    text = if (budgetAlert == BudgetAlertState.EXCEEDED) "Over Budget" else "Low Budget",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    } else if (balanceHealth.totalIncomePaise > 0L &&
+                        (balanceHealth.status == BalanceStatus.LOW || balanceHealth.status == BalanceStatus.INSUFFICIENT)
+                    ) {
                         val pillBg = if (balanceHealth.status == BalanceStatus.INSUFFICIENT) {
                             Color(0xFFEF4444).copy(alpha = 0.34f)
                         } else {
@@ -653,16 +681,30 @@ private fun HeroSummaryCard(
                             )
                         }
                     }
-                    totals.savingsPercentage?.let { pct ->
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color.White.copy(alpha = 0.16f)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.White.copy(alpha = 0.20f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onAddIncomeClick)
+                            .testTag("home_add_balance_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
                             Text(
-                                text = "${AnalyticsCalculator.roundPercentOneDecimal(pct)} saved",
+                                text = "Add Balance",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
                             )
                         }
                     }
@@ -687,10 +729,11 @@ private fun HeroSummaryCard(
             } else {
                 MoneyFormatter.formatInr(totals.savingsPaise, showPlusSign = totals.savingsPaise > 0L, trimZeroPaise = trimDecimals)
             }
+            val savedSuffix = totals.savingsPercentage?.let { " · ${AnalyticsCalculator.roundPercentOneDecimal(it)} saved" } ?: ""
             Text(
-                text = "Period net savings: $periodNetText",
+                text = "Period net savings: $periodNetText$savedSuffix",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.80f)
+                color = Color.White.copy(alpha = 0.82f)
             )
 
             Spacer(modifier = Modifier.height(14.dp))

@@ -771,7 +771,8 @@ class SpendWiseViewModel(
             transactions = listOf(transaction),
             periodLabel = dateStr,
             title = if (transaction.type == TransactionType.INCOME) "Income Receipt" else "Expense Receipt",
-            includeCategorySummary = false
+            includeCategorySummary = false,
+            isSingleReceipt = true
         )
     }
 

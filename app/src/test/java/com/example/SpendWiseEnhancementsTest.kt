@@ -161,6 +161,43 @@ class SpendWiseEnhancementsTest {
         assertEquals(6_080_000L, bill.netSavingsPaise)
         assertEquals("Rent", bill.topExpenseCategories.first().categoryName)
         assertEquals(1_800_000L, bill.topExpenseCategories.first().totalPaise)
+        assertEquals("TOTAL INCOME", bill.primaryFundsLabel)
+        assertEquals(8_000_000L, bill.primaryFundsPaise)
+        assertEquals(6_080_000L, bill.remainingAmountPaise)
+    }
+
+    @Test
+    fun `pdf bill uses monthly budget for total and remaining balance when no income is recorded`() {
+        val food = CategoryEntity(1L, "Food", TransactionType.EXPENSE, "restaurant", 0xFFE06D3B, true, 0)
+        val cats = mapOf(1L to food)
+        val tx = TransactionEntity(
+            id = 1L,
+            type = TransactionType.EXPENSE,
+            amountPaise = 4_000L, // ₹40.00
+            categoryId = 1L,
+            description = "Tea and snacks",
+            timestampMillis = DateUtils.toEpochMillis(LocalDate.of(2026, 11, 28), LocalTime.of(10, 0), istZone),
+            paymentMethod = PaymentMethod.UPI
+        )
+
+        val bill = PdfBillExporter.buildBillData(
+            transactions = listOf(tx),
+            categoriesById = cats,
+            periodLabel = "01/11/2026 – 28/11/2026",
+            overallBudgetPaise = 200_000L, // ₹2,000.00
+            budgetPeriodLabel = "Nov 2026",
+            budgetSpentPaise = 4_000L,
+            walletTotalIncomePaise = 0L,
+            walletAvailableBalancePaise = -4_000L,
+            zoneId = istZone
+        )
+
+        assertEquals("MONTHLY BUDGET", bill.primaryFundsLabel)
+        assertEquals(200_000L, bill.primaryFundsPaise)
+        assertEquals(4_000L, bill.totalExpensePaise)
+        assertEquals("REMAINING BALANCE", bill.remainingLabel)
+        assertEquals(196_000L, bill.remainingAmountPaise) // ₹1,960.00
+        assertEquals(196_000L, bill.budgetRemainingPaise)
     }
 
     @Test

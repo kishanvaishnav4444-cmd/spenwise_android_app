@@ -196,7 +196,8 @@ fun TransactionsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.FileDownload,
-                            contentDescription = "Export filtered transactions"
+                            contentDescription = "Export filtered transactions",
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                     DropdownMenu(
@@ -206,7 +207,11 @@ fun TransactionsScreen(
                         DropdownMenuItem(
                             text = { Text("Export as PDF Bill") },
                             leadingIcon = {
-                                Icon(Icons.Rounded.ReceiptLong, contentDescription = null)
+                                Icon(
+                                    Icons.Rounded.ReceiptLong,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
                             },
                             onClick = {
                                 showExportMenu = false
@@ -218,7 +223,11 @@ fun TransactionsScreen(
                         DropdownMenuItem(
                             text = { Text("Export as CSV") },
                             leadingIcon = {
-                                Icon(Icons.Rounded.FileDownload, contentDescription = null)
+                                Icon(
+                                    Icons.Rounded.FileDownload,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
                             },
                             onClick = {
                                 showExportMenu = false
@@ -237,7 +246,8 @@ fun TransactionsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Sort,
-                            contentDescription = "Sort transactions"
+                            contentDescription = "Sort transactions",
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                     DropdownMenu(
@@ -278,7 +288,8 @@ fun TransactionsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.FilterList,
-                            contentDescription = "Filter transactions"
+                            contentDescription = "Filter transactions",
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -296,7 +307,13 @@ fun TransactionsScreen(
                 .padding(horizontal = 16.dp)
                 .testTag("transactions_search_input"),
             placeholder = { Text("Search description, notes, or tags") },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            leadingIcon = {
+                Icon(
+                    Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
             trailingIcon = {
                 if (state.filter.searchQuery.isNotEmpty()) {
                     IconButton(onClick = { onSearchChange("") }) {
@@ -729,7 +746,12 @@ private fun FilterTransactionsSheet(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.Rounded.CalendarMonth,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(startDate?.let { DateUtils.formatLocalDate(it, dateFormat) } ?: "From date")
                     }
@@ -738,7 +760,12 @@ private fun FilterTransactionsSheet(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.Rounded.CalendarMonth,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(endDate?.let { DateUtils.formatLocalDate(it, dateFormat) } ?: "To date")
                     }

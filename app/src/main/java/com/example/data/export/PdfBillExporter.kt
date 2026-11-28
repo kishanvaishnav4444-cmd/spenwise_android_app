@@ -17,6 +17,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 
 data class PdfBillRow(
     val index: Int,
@@ -46,7 +47,22 @@ data class PdfBillData(
     val totalExpensePaise: Long,
     val netSavingsPaise: Long,
     val topExpenseCategories: List<PdfCategorySubtotal>,
-    val includeCategorySummary: Boolean
+    val includeCategorySummary: Boolean,
+    val overallBudgetPaise: Long? = null,
+    val budgetPeriodLabel: String? = null,
+    val budgetSpentPaise: Long? = null,
+    val budgetRemainingPaise: Long? = null,
+    val walletTotalIncomePaise: Long? = null,
+    val walletAvailableBalancePaise: Long? = null,
+    val isSingleReceipt: Boolean = false,
+    val primaryFundsLabel: String = "TOTAL INCOME",
+    val primaryFundsSubLabel: String = "Recorded in period",
+    val primaryFundsPaise: Long = totalIncomePaise,
+    val expenseCardLabel: String = "TOTAL EXPENSES",
+    val expenseCardSubLabel: String = "Recorded in period",
+    val remainingLabel: String = "REMAINING BALANCE",
+    val remainingSubLabel: String = "Income minus expenses",
+    val remainingAmountPaise: Long = netSavingsPaise
 )
 
 /**
@@ -66,21 +82,32 @@ object PdfBillExporter {
         dateFormat: DateFormatOption = DateFormatOption.DD_MM_YYYY,
         includeCategorySummary: Boolean = true,
         zoneId: ZoneId = ZoneId.systemDefault(),
-        generatedAtMillis: Long = System.currentTimeMillis()
+        generatedAtMillis: Long = System.currentTimeMillis(),
+        overallBudgetPaise: Long? = null,
+        budgetPeriodLabel: String? = null,
+        budgetSpentPaise: Long? = null,
+        periodUnfilteredIncomePaise: Long? = null,
+        walletTotalIncomePaise: Long? = null,
+        walletAvailableBalancePaise: Long? = null,
+        isSingleReceipt: Boolean = false
     ): PdfBillData {
         val sorted = transactions.sortedWith(
             compareByDescending<TransactionEntity> { it.timestampMillis }.thenByDescending { it.id }
         )
         var totalIncome = 0L
         var totalExpense = 0L
+        var expenseCount = 0
+        var incomeCount = 0
         val expByCat = mutableMapOf<String, Pair<Long, Int>>()
 
         val rows = sorted.mapIndexed { idx, tx ->
             val catName = categoriesById[tx.categoryId]?.name ?: "Uncategorized"
             if (tx.type == TransactionType.INCOME) {
                 totalIncome += tx.amountPaise
+                incomeCount++
             } else {
                 totalExpense += tx.amountPaise
+                expenseCount++
                 val prev = expByCat[catName] ?: (0L to 0)
                 expByCat[catName] = (prev.first + tx.amountPaise) to (prev.second + 1)
             }
@@ -102,6 +129,110 @@ object PdfBillExporter {
             .sortedByDescending { it.totalPaise }
             .take(6)
 
+        val effectiveBudgetSpent = if (overallBudgetPaise != null) {
+            budgetSpentPaise ?: totalExpense
+        } else {
+            null
+        }
+        val effectiveBudgetRemaining = if (overallBudgetPaise != null && effectiveBudgetSpent != null) {
+            overallBudgetPaise - effectiveBudgetSpent
+        } else {
+            null
+        }
+
+        val effectivePeriodIncome = periodUnfilteredIncomePaise ?: totalIncome
+        val hasPeriodIncome = effectivePeriodIncome > 0L
+        val hasWalletIncome = (walletTotalIncomePaise ?: 0L) > 0L
+
+        val expenseCardLabel = if (isSingleReceipt) "THIS EXPENSE" else "TOTAL EXPENSES"
+        val expenseCardSubLabel = when {
+            isSingleReceipt && expenseCount == 0 && incomeCount > 0 -> "Income receipt"
+            isSingleReceipt -> "Receipt amount"
+            expenseCount == 0 -> "No expenses"
+            expenseCount == 1 -> "1 expense entry"
+            else -> "$expenseCount expense entries"
+        }
+
+        // Determine the primary Total / Remaining summary figures so they always match reality:
+        // 1. If user recorded Income in this period -> Total Income, Total Expenses, Remaining Balance.
+        // 2. Else if an Overall Monthly Budget is set -> Monthly Budget, Total Expenses, Remaining Budget.
+        // 3. Else if user has Income in their wallet (e.g. carried over or filtered view) -> Available Funds, Expenses, Wallet Balance.
+        // 4. Else -> Standard Total Income (₹0), Total Expenses, Net Balance.
+        val primaryFundsLabel: String
+        val primaryFundsSubLabel: String
+        val primaryFundsPaise: Long
+        val remainingLabel: String
+        val remainingSubLabel: String
+        val remainingAmountPaise: Long
+
+        when {
+            isSingleReceipt && incomeCount > 0 && expenseCount == 0 -> {
+                primaryFundsLabel = "INCOME RECEIVED"
+                primaryFundsSubLabel = "Receipt amount"
+                primaryFundsPaise = totalIncome
+                remainingLabel = "WALLET BALANCE"
+                remainingAmountPaise = walletAvailableBalancePaise ?: totalIncome
+                remainingSubLabel = "Current available balance"
+            }
+
+            hasPeriodIncome && !isSingleReceipt -> {
+                primaryFundsLabel = if (totalIncome == 0L && effectivePeriodIncome > 0L) "PERIOD INCOME" else "TOTAL INCOME"
+                primaryFundsSubLabel = when {
+                    incomeCount == 1 -> "1 income entry"
+                    incomeCount > 1 -> "$incomeCount income entries"
+                    else -> "In selected period"
+                }
+                primaryFundsPaise = effectivePeriodIncome
+                remainingLabel = "REMAINING BALANCE"
+                remainingAmountPaise = effectivePeriodIncome - totalExpense
+                remainingSubLabel = if (remainingAmountPaise >= 0L) "Income minus expenses" else "Exceeded income"
+            }
+
+            overallBudgetPaise != null && (!hasWalletIncome || totalIncome == 0L) -> {
+                val spentForBudget = effectiveBudgetSpent ?: totalExpense
+                val remBudget = overallBudgetPaise - spentForBudget
+                val usedPct = if (overallBudgetPaise > 0L) {
+                    ((spentForBudget * 100L) / overallBudgetPaise).coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+                primaryFundsLabel = "MONTHLY BUDGET"
+                primaryFundsSubLabel = budgetPeriodLabel?.let { "$it limit" } ?: "Overall budget limit"
+                primaryFundsPaise = overallBudgetPaise
+                remainingLabel = if (remBudget >= 0L) "REMAINING BALANCE" else "OVER BUDGET"
+                remainingAmountPaise = remBudget
+                remainingSubLabel = if (remBudget >= 0L) {
+                    "$usedPct% of budget spent"
+                } else {
+                    "Over limit by ${MoneyFormatter.formatInr(abs(remBudget))}"
+                }
+            }
+
+            hasWalletIncome && walletAvailableBalancePaise != null -> {
+                val walletBal = walletAvailableBalancePaise
+                val fundsBeforeDisplayedExpenses = if (isSingleReceipt && expenseCount == 1) {
+                    walletBal + totalExpense
+                } else {
+                    walletTotalIncomePaise!!
+                }
+                primaryFundsLabel = if (isSingleReceipt) "BALANCE BEFORE" else "TOTAL INCOME"
+                primaryFundsSubLabel = if (isSingleReceipt) "Before this transaction" else "All-time recorded income"
+                primaryFundsPaise = fundsBeforeDisplayedExpenses
+                remainingLabel = "REMAINING BALANCE"
+                remainingAmountPaise = walletBal
+                remainingSubLabel = if (walletBal >= 0L) "Current wallet balance" else "Expenses exceed income"
+            }
+
+            else -> {
+                primaryFundsLabel = "TOTAL INCOME"
+                primaryFundsSubLabel = if (incomeCount == 0) "No income logged" else "$incomeCount income entries"
+                primaryFundsPaise = totalIncome
+                remainingLabel = "REMAINING BALANCE"
+                remainingAmountPaise = totalIncome - totalExpense
+                remainingSubLabel = if (remainingAmountPaise >= 0L) "Income minus expenses" else "No income or budget set"
+            }
+        }
+
         val stamp = Instant.ofEpochMilli(generatedAtMillis)
             .atZone(zoneId)
             .format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm", Locale.ENGLISH))
@@ -117,7 +248,22 @@ object PdfBillExporter {
             totalExpensePaise = totalExpense,
             netSavingsPaise = totalIncome - totalExpense,
             topExpenseCategories = topCats,
-            includeCategorySummary = includeCategorySummary
+            includeCategorySummary = includeCategorySummary,
+            overallBudgetPaise = overallBudgetPaise,
+            budgetPeriodLabel = budgetPeriodLabel,
+            budgetSpentPaise = effectiveBudgetSpent,
+            budgetRemainingPaise = effectiveBudgetRemaining,
+            walletTotalIncomePaise = walletTotalIncomePaise,
+            walletAvailableBalancePaise = walletAvailableBalancePaise,
+            isSingleReceipt = isSingleReceipt,
+            primaryFundsLabel = primaryFundsLabel,
+            primaryFundsSubLabel = primaryFundsSubLabel,
+            primaryFundsPaise = primaryFundsPaise,
+            expenseCardLabel = expenseCardLabel,
+            expenseCardSubLabel = expenseCardSubLabel,
+            remainingLabel = remainingLabel,
+            remainingSubLabel = remainingSubLabel,
+            remainingAmountPaise = remainingAmountPaise
         )
     }
 
@@ -172,8 +318,12 @@ object PdfBillExporter {
             }
             val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = mutedInk
-                textSize = 8.5f
+                textSize = 8.2f
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val cardSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = mutedInk
+                textSize = 7.4f
             }
             val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = darkInk
@@ -295,37 +445,62 @@ object PdfBillExporter {
 
                     // Right-aligned Bill Metadata
                     val rightEdge = PAGE_WIDTH - MARGIN - 16f
-                    canvas.drawText("STATEMENT BILL", rightEdge, MARGIN + 30f, whiteRightBoldPaint)
+                    canvas.drawText(
+                        if (billData.isSingleReceipt) "PAYMENT RECEIPT" else "STATEMENT BILL",
+                        rightEdge,
+                        MARGIN + 30f,
+                        whiteRightBoldPaint
+                    )
                     canvas.drawText("Ref: ${billData.billNumber}", rightEdge, MARGIN + 47f, whiteRightPaint)
                     canvas.drawText("Generated: ${billData.generatedOnLabel}", rightEdge, MARGIN + 62f, whiteRightPaint)
                     canvas.drawText("${billData.rows.size} item${if (billData.rows.size == 1) "" else "s"}", rightEdge, MARGIN + 76f, whiteRightPaint)
 
-                    // 3 Summary Cards Strip
-                    val summaryTop = MARGIN + 102f
+                    // 3 Summary Cards Strip (Total / Budget, Expenses, Remaining Balance)
+                    val summaryTop = MARGIN + 100f
                     val gap = 10f
                     val boxW = (contentWidth - (gap * 2f)) / 3f
-                    val boxH = 54f
+                    val boxH = 62f
 
-                    fun drawSummaryBox(idx: Int, titleText: String, amountText: String, amountColor: Int) {
+                    fun drawSummaryBox(
+                        idx: Int,
+                        titleText: String,
+                        amountText: String,
+                        subText: String,
+                        amountColor: Int
+                    ) {
                         val left = MARGIN + idx * (boxW + gap)
                         val rect = RectF(left, summaryTop, left + boxW, summaryTop + boxH)
                         canvas.drawRoundRect(rect, 10f, 10f, cardBgPaint)
                         canvas.drawRoundRect(rect, 10f, 10f, borderPaint)
-                        canvas.drawText(titleText, left + 12f, summaryTop + 20f, labelPaint)
+                        canvas.drawText(fitText(titleText, labelPaint, boxW - 22f), left + 11f, summaryTop + 17f, labelPaint)
                         val amtP = Paint(valuePaint).apply { color = amountColor }
-                        canvas.drawText(fitText(amountText, amtP, boxW - 24f), left + 12f, summaryTop + 40f, amtP)
+                        canvas.drawText(fitText(amountText, amtP, boxW - 22f), left + 11f, summaryTop + 37f, amtP)
+                        canvas.drawText(fitText(subText, cardSubPaint, boxW - 22f), left + 11f, summaryTop + 52f, cardSubPaint)
                     }
 
-                    drawSummaryBox(0, "TOTAL INCOME", MoneyFormatter.formatInr(billData.totalIncomePaise), incomeGreen)
-                    drawSummaryBox(1, "TOTAL EXPENSES", MoneyFormatter.formatInr(billData.totalExpensePaise), expenseRed)
                     drawSummaryBox(
-                        2,
-                        "NET BALANCE",
-                        MoneyFormatter.formatInr(billData.netSavingsPaise, showPlusSign = billData.netSavingsPaise > 0L),
-                        if (billData.netSavingsPaise >= 0L) accentColorArgb else expenseRed
+                        idx = 0,
+                        titleText = billData.primaryFundsLabel,
+                        amountText = MoneyFormatter.formatInr(billData.primaryFundsPaise),
+                        subText = billData.primaryFundsSubLabel,
+                        amountColor = incomeGreen
+                    )
+                    drawSummaryBox(
+                        idx = 1,
+                        titleText = billData.expenseCardLabel,
+                        amountText = MoneyFormatter.formatInr(billData.totalExpensePaise),
+                        subText = billData.expenseCardSubLabel,
+                        amountColor = expenseRed
+                    )
+                    drawSummaryBox(
+                        idx = 2,
+                        titleText = billData.remainingLabel,
+                        amountText = MoneyFormatter.formatInr(billData.remainingAmountPaise),
+                        subText = billData.remainingSubLabel,
+                        amountColor = if (billData.remainingAmountPaise >= 0L) accentColorArgb else expenseRed
                     )
 
-                    cursorY = drawTableHeader(canvas, summaryTop + boxH + 16f)
+                    cursorY = drawTableHeader(canvas, summaryTop + boxH + 14f)
                 } else {
                     // Compact continuation header
                     canvas.drawText("SpendWise — ${billData.title} (Continued)", MARGIN, MARGIN + 14f, tableHeaderTextPaint)
@@ -391,12 +566,65 @@ object PdfBillExporter {
                 }
             }
 
-            // Grand Total Bill Summary + Top Categories Block
-            val summaryBlockHeight = if (billData.includeCategorySummary && billData.topExpenseCategories.isNotEmpty()) {
-                122f + (billData.topExpenseCategories.size * 15f)
+            // Build exact breakdown lines for the right-aligned Bill Summary box
+            data class SummaryLine(val label: String, val valueText: String, val color: Int)
+            val upperLines = mutableListOf<SummaryLine>()
+
+            val budgetModePrimary = billData.primaryFundsLabel == "MONTHLY BUDGET" && billData.overallBudgetPaise != null
+            if (budgetModePrimary) {
+                val budgetTitle = billData.budgetPeriodLabel?.let { "Monthly Budget ($it)" } ?: "Monthly Budget"
+                upperLines.add(SummaryLine(budgetTitle, MoneyFormatter.formatInr(billData.overallBudgetPaise!!), incomeGreen))
+                if (billData.isSingleReceipt) {
+                    upperLines.add(SummaryLine("This Expense", MoneyFormatter.formatInr(billData.totalExpensePaise), expenseRed))
+                    val monthSpent = billData.budgetSpentPaise ?: billData.totalExpensePaise
+                    if (monthSpent != billData.totalExpensePaise) {
+                        upperLines.add(SummaryLine("Total Month Expenses", MoneyFormatter.formatInr(monthSpent), expenseRed))
+                    }
+                } else {
+                    upperLines.add(SummaryLine("Total Expenses", MoneyFormatter.formatInr(billData.totalExpensePaise), expenseRed))
+                    val monthSpent = billData.budgetSpentPaise
+                    if (monthSpent != null && monthSpent != billData.totalExpensePaise) {
+                        upperLines.add(SummaryLine("Total Month Spent", MoneyFormatter.formatInr(monthSpent), expenseRed))
+                    }
+                }
             } else {
-                98f
+                upperLines.add(
+                    SummaryLine(
+                        if (billData.primaryFundsLabel == "BALANCE BEFORE") "Balance Before" else "Total Income",
+                        MoneyFormatter.formatInr(billData.primaryFundsPaise),
+                        incomeGreen
+                    )
+                )
+                upperLines.add(
+                    SummaryLine(
+                        if (billData.isSingleReceipt) "This Expense" else "Total Expenses",
+                        MoneyFormatter.formatInr(billData.totalExpensePaise),
+                        expenseRed
+                    )
+                )
+                if (billData.overallBudgetPaise != null && billData.budgetRemainingPaise != null) {
+                    val budgetLabel = billData.budgetPeriodLabel?.let { "Budget ($it)" } ?: "Monthly Budget"
+                    upperLines.add(SummaryLine(budgetLabel, MoneyFormatter.formatInr(billData.overallBudgetPaise), darkInk))
+                    val bRem = billData.budgetRemainingPaise
+                    upperLines.add(
+                        SummaryLine(
+                            "Budget Remaining",
+                            MoneyFormatter.formatInr(bRem),
+                            if (bRem >= 0L) accentColorArgb else expenseRed
+                        )
+                    )
+                }
             }
+
+            val totalBoxHeight = 14f + (upperLines.size * 17f) + 12f + 24f
+
+            // Grand Total Bill Summary + Top Categories Block
+            val categoriesHeight = if (billData.includeCategorySummary && billData.topExpenseCategories.isNotEmpty()) {
+                28f + (billData.topExpenseCategories.size * 15f)
+            } else {
+                0f
+            }
+            val summaryBlockHeight = 18f + categoriesHeight + totalBoxHeight
             if (cursorY + summaryBlockHeight > contentBottomLimit) {
                 startNewPage(isFirstPage = false)
             }
@@ -408,8 +636,13 @@ object PdfBillExporter {
                 canvas.drawText("TOP EXPENSE CATEGORIES", MARGIN + 4f, cursorY + 10f, labelPaint)
                 cursorY += 18f
                 billData.topExpenseCategories.forEach { cat ->
+                    val sharePct = if (billData.totalExpensePaise > 0L) {
+                        ((cat.totalPaise * 100L) / billData.totalExpensePaise).toInt()
+                    } else {
+                        0
+                    }
                     canvas.drawText(
-                        "${cat.categoryName} (${cat.count} tx)",
+                        "${cat.categoryName} (${cat.count} tx · $sharePct%)",
                         MARGIN + 8f,
                         cursorY + 10f,
                         cellTextPaint
@@ -427,42 +660,49 @@ object PdfBillExporter {
             }
 
             // Bill Grand Total Box (right-aligned invoice footer style)
-            val totalBoxW = 248f
+            val totalBoxW = 264f
             val totalBoxLeft = PAGE_WIDTH - MARGIN - totalBoxW
-            val totalBoxRect = RectF(totalBoxLeft, cursorY, PAGE_WIDTH - MARGIN, cursorY + 78f)
+            val totalBoxRect = RectF(totalBoxLeft, cursorY, PAGE_WIDTH - MARGIN, cursorY + totalBoxHeight)
             canvas.drawRoundRect(totalBoxRect, 10f, 10f, cardBgPaint)
             canvas.drawRoundRect(totalBoxRect, 10f, 10f, borderPaint)
 
             val rightValX = PAGE_WIDTH - MARGIN - 12f
-            canvas.drawText("Total Income", totalBoxLeft + 12f, cursorY + 20f, cellSubPaint)
-            amountPaint.color = incomeGreen
-            canvas.drawText(MoneyFormatter.formatInr(billData.totalIncomePaise), rightValX, cursorY + 20f, amountPaint)
+            var lineY = cursorY + 19f
+            upperLines.forEach { item ->
+                canvas.drawText(fitText(item.label, cellSubPaint, 146f), totalBoxLeft + 12f, lineY, cellSubPaint)
+                amountPaint.color = item.color
+                canvas.drawText(item.valueText, rightValX, lineY, amountPaint)
+                lineY += 17f
+            }
 
-            canvas.drawText("Total Expenses", totalBoxLeft + 12f, cursorY + 38f, cellSubPaint)
-            amountPaint.color = expenseRed
-            canvas.drawText(MoneyFormatter.formatInr(billData.totalExpensePaise), rightValX, cursorY + 38f, amountPaint)
+            val dividerY = lineY - 7f
+            canvas.drawLine(totalBoxLeft + 10f, dividerY, PAGE_WIDTH - MARGIN - 10f, dividerY, dividerPaint)
 
-            canvas.drawLine(totalBoxLeft + 10f, cursorY + 48f, PAGE_WIDTH - MARGIN - 10f, cursorY + 48f, dividerPaint)
-
-            val netLabelP = Paint(tableHeaderTextPaint).apply { textSize = 10f }
+            val finalY = dividerY + 19f
+            val netLabelP = Paint(tableHeaderTextPaint).apply { textSize = 9.8f }
             val netAmtP = Paint(valuePaint).apply {
                 textSize = 11.5f
                 textAlign = Paint.Align.RIGHT
-                color = if (billData.netSavingsPaise >= 0L) accentColorArgb else expenseRed
+                color = if (billData.remainingAmountPaise >= 0L) accentColorArgb else expenseRed
             }
-            canvas.drawText("Net Balance", totalBoxLeft + 12f, cursorY + 66f, netLabelP)
+            val finalLabel = if (billData.remainingAmountPaise < 0L && budgetModePrimary) {
+                "Over Budget"
+            } else {
+                "Remaining Balance"
+            }
+            canvas.drawText(finalLabel, totalBoxLeft + 12f, finalY, netLabelP)
             canvas.drawText(
-                MoneyFormatter.formatInr(billData.netSavingsPaise, showPlusSign = billData.netSavingsPaise > 0L),
+                MoneyFormatter.formatInr(billData.remainingAmountPaise),
                 rightValX,
-                cursorY + 66f,
+                finalY,
                 netAmtP
             )
 
             // Stamp/Verification Note on the left of the totals box
-            canvas.drawText("ELECTRONICALLY GENERATED STATEMENT", MARGIN + 4f, cursorY + 22f, labelPaint)
-            canvas.drawText("Created locally on device by SpendWise.", MARGIN + 4f, cursorY + 36f, cellSubPaint)
-            canvas.drawText("All amounts stored in exact whole INR paise.", MARGIN + 4f, cursorY + 48f, cellSubPaint)
-            canvas.drawText("No cloud upload or third-party sharing.", MARGIN + 4f, cursorY + 60f, cellSubPaint)
+            canvas.drawText("ELECTRONICALLY GENERATED STATEMENT", MARGIN + 4f, cursorY + 20f, labelPaint)
+            canvas.drawText("Created locally on device by SpendWise.", MARGIN + 4f, cursorY + 34f, cellSubPaint)
+            canvas.drawText("All amounts stored in exact whole INR paise.", MARGIN + 4f, cursorY + 46f, cellSubPaint)
+            canvas.drawText("No cloud upload or third-party sharing.", MARGIN + 4f, cursorY + 58f, cellSubPaint)
 
             drawFooter(canvas, pageNumber)
             document.finishPage(currentPage)

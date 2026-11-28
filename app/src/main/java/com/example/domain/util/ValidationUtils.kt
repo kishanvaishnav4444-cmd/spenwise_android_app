@@ -36,7 +36,8 @@ object ValidationUtils {
         availableBalanceBeforeTxPaise: Long? = null,
         lowBalanceThresholdPaise: Long = 0L,
         warnOnInsufficientBalance: Boolean = false,
-        blockInsufficientBalance: Boolean = false
+        blockInsufficientBalance: Boolean = false,
+        fundLabel: String = "available balance"
     ): TransactionValidationResult {
         val amountErr = when {
             amountPaise == null || amountPaise <= 0L ->
@@ -69,18 +70,31 @@ object ValidationUtils {
 
         if (amountErr == null && amountPaise != null && type == TransactionType.EXPENSE && availableBalanceBeforeTxPaise != null) {
             val projectedBalance = availableBalanceBeforeTxPaise - amountPaise
+            val isBudgetBasis = fundLabel.contains("budget", ignoreCase = true)
             if (projectedBalance < 0L) {
                 val shortfall = MoneyFormatter.formatInr(-projectedBalance)
                 val avail = MoneyFormatter.formatInr(availableBalanceBeforeTxPaise.coerceAtLeast(0L))
                 if (blockInsufficientBalance) {
-                    balError = "Insufficient balance ($avail available; short by $shortfall). Add income first or turn off strict balance check in Settings."
+                    balError = if (isBudgetBasis) {
+                        "Exceeds $fundLabel ($avail left; over by $shortfall). Increase your budget, add income, or turn off strict check in Settings."
+                    } else {
+                        "Insufficient balance ($avail available; short by $shortfall). Add income first or turn off strict balance check in Settings."
+                    }
                 } else if (warnOnInsufficientBalance) {
-                    balWarning = "Insufficient money: This expense exceeds your available balance ($avail) by $shortfall."
+                    balWarning = if (isBudgetBasis) {
+                        "Over monthly budget: This expense exceeds your $fundLabel ($avail) by $shortfall."
+                    } else {
+                        "Insufficient money: This expense exceeds your $fundLabel ($avail) by $shortfall."
+                    }
                 }
             } else if (lowBalanceThresholdPaise > 0L && projectedBalance <= lowBalanceThresholdPaise && warnOnInsufficientBalance) {
                 val afterText = MoneyFormatter.formatInr(projectedBalance)
                 val threshText = MoneyFormatter.formatInr(lowBalanceThresholdPaise, trimZeroPaise = true)
-                balWarning = "Low money alert: Balance will drop to $afterText (at or below your $threshText threshold)."
+                balWarning = if (isBudgetBasis) {
+                    "Low budget alert: Monthly budget remaining will drop to $afterText (at or below $threshText)."
+                } else {
+                    "Low money alert: Balance will drop to $afterText (at or below your $threshText threshold)."
+                }
             }
         }
 

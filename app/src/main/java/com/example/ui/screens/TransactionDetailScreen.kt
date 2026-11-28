@@ -125,13 +125,21 @@ fun TransactionDetailScreen(
                             },
                             modifier = Modifier.testTag("detail_pdf_icon_button")
                         ) {
-                            Icon(Icons.Rounded.ReceiptLong, contentDescription = "Export receipt PDF")
+                            Icon(
+                                Icons.Rounded.ReceiptLong,
+                                contentDescription = "Export receipt PDF",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
                         }
                         IconButton(
                             onClick = { onEdit(transaction.id) },
                             modifier = Modifier.testTag("detail_edit_icon_button")
                         ) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Edit transaction")
+                            Icon(
+                                Icons.Rounded.Edit,
+                                contentDescription = "Edit transaction",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
                         }
                         IconButton(
                             onClick = {

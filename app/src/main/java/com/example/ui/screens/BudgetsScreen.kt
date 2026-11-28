@@ -148,7 +148,11 @@ fun BudgetsScreen(
                         onClick = { onShiftMonth(-1L) },
                         modifier = Modifier.testTag("budget_prev_month")
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Previous month")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = "Previous month",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                     Text(
                         text = DateUtils.formatMonthYear(state.selectedMonth),
@@ -162,7 +166,11 @@ fun BudgetsScreen(
                         onClick = { onShiftMonth(1L) },
                         modifier = Modifier.testTag("budget_next_month")
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Next month")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Next month",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             }
@@ -465,7 +473,12 @@ private fun BudgetProgressCard(
                 }
 
                 IconButton(onClick = onEdit) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "Edit $title budget", modifier = Modifier.size(20.dp))
+                    Icon(
+                        Icons.Rounded.Edit,
+                        contentDescription = "Edit $title budget",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
                 IconButton(onClick = onDelete) {
                     Icon(

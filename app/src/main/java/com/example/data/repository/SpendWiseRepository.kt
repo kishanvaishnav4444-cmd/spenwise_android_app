@@ -20,6 +20,7 @@ import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.ThemePalette
 import com.example.domain.model.TransactionType
+import com.example.domain.util.DateUtils
 import kotlinx.coroutines.flow.Flow
 import java.time.YearMonth
 import java.time.ZoneId
@@ -227,6 +228,61 @@ class SpendWiseRepository(
     }
 
     // PDF Bill Export
+    private data class PdfBudgetContext(
+        val overallBudgetPaise: Long?,
+        val budgetPeriodLabel: String?,
+        val budgetSpentPaise: Long?
+    )
+
+    private fun resolvePdfBudgetContext(
+        allBudgets: List<BudgetEntity>,
+        allTransactions: List<TransactionEntity>,
+        targetMonths: List<YearMonth>,
+        zoneId: ZoneId
+    ): PdfBudgetContext {
+        val overallBudgets = allBudgets.filter { it.categoryId == BudgetEntity.OVERALL_CATEGORY_ID }
+        if (overallBudgets.isEmpty()) return PdfBudgetContext(null, null, null)
+
+        val matched = if (targetMonths.isNotEmpty()) {
+            val targetSet = targetMonths.toSet()
+            overallBudgets.filter { YearMonth.of(it.year, it.month) in targetSet }
+        } else {
+            emptyList()
+        }
+
+        val chosen = when {
+            matched.isNotEmpty() -> matched
+            else -> {
+                val nowYm = YearMonth.now(zoneId)
+                val current = overallBudgets.firstOrNull { it.year == nowYm.year && it.month == nowYm.monthValue }
+                listOfNotNull(current ?: overallBudgets.maxByOrNull { it.year * 12 + it.month })
+            }
+        }
+        if (chosen.isEmpty()) return PdfBudgetContext(null, null, null)
+
+        val chosenYmSet = chosen.map { YearMonth.of(it.year, it.month) }.toSet()
+        val limitSum = chosen.sumOf { it.limitPaise }
+        val spentSum = allTransactions
+            .asSequence()
+            .filter { tx ->
+                tx.type == TransactionType.EXPENSE &&
+                    YearMonth.from(DateUtils.toLocalDate(tx.timestampMillis, zoneId)) in chosenYmSet
+            }
+            .sumOf { it.amountPaise }
+
+        val label = if (chosen.size == 1) {
+            val b = chosen.first()
+            "${DateUtils.formatShortMonth(b.month)} ${b.year}"
+        } else {
+            "${chosen.size} budgeted months"
+        }
+        return PdfBudgetContext(
+            overallBudgetPaise = limitSum,
+            budgetPeriodLabel = label,
+            budgetSpentPaise = spentSum
+        )
+    }
+
     suspend fun buildPdfBillForRange(
         startMillis: Long,
         endExclusiveMillis: Long,
@@ -237,8 +293,34 @@ class SpendWiseRepository(
     ): PdfBillData {
         val settings = settingsDataStore.getSnapshot()
         val categoriesById = categoryDao.getAllSnapshot().associateBy { it.id }
-        val txs = transactionDao.getInRangeSnapshot(startMillis, endExclusiveMillis)
-            .let { list -> if (typeFilter != null) list.filter { it.type == typeFilter } else list }
+        val allTransactions = transactionDao.getAllSnapshot()
+        val allBudgets = budgetDao.getAllSnapshot()
+
+        val allInRange = transactionDao.getInRangeSnapshot(startMillis, endExclusiveMillis)
+        val txs = if (typeFilter != null) allInRange.filter { it.type == typeFilter } else allInRange
+        val periodUnfilteredIncome = allInRange
+            .filter { it.type == TransactionType.INCOME }
+            .sumOf { it.amountPaise }
+
+        val walletIncome = allTransactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPaise }
+        val walletExpense = allTransactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPaise }
+        val walletBalance = walletIncome - walletExpense
+
+        val targetMonths = if (startMillis > 0L && endExclusiveMillis < Long.MAX_VALUE) {
+            val startYm = YearMonth.from(DateUtils.toLocalDate(startMillis, zoneId))
+            val endYm = YearMonth.from(DateUtils.toLocalDate((endExclusiveMillis - 1L).coerceAtLeast(startMillis), zoneId))
+            buildList {
+                var cur = startYm
+                while (!cur.isAfter(endYm) && size < 120) {
+                    add(cur)
+                    cur = cur.plusMonths(1)
+                }
+            }
+        } else {
+            emptyList()
+        }
+
+        val budgetCtx = resolvePdfBudgetContext(allBudgets, allTransactions, targetMonths, zoneId)
         val billTitle = when (typeFilter) {
             TransactionType.EXPENSE -> "Expense Bill & Summary"
             TransactionType.INCOME -> "Income Statement"
@@ -251,7 +333,14 @@ class SpendWiseRepository(
             title = billTitle,
             dateFormat = settings.dateFormat,
             includeCategorySummary = includeCategorySummary,
-            zoneId = zoneId
+            zoneId = zoneId,
+            overallBudgetPaise = budgetCtx.overallBudgetPaise,
+            budgetPeriodLabel = budgetCtx.budgetPeriodLabel,
+            budgetSpentPaise = budgetCtx.budgetSpentPaise,
+            periodUnfilteredIncomePaise = periodUnfilteredIncome,
+            walletTotalIncomePaise = walletIncome,
+            walletAvailableBalancePaise = walletBalance,
+            isSingleReceipt = false
         )
     }
 
@@ -260,10 +349,23 @@ class SpendWiseRepository(
         periodLabel: String,
         title: String = "Personal Finance Bill & Statement",
         includeCategorySummary: Boolean = true,
+        isSingleReceipt: Boolean = false,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): PdfBillData {
         val settings = settingsDataStore.getSnapshot()
         val categoriesById = categoryDao.getAllSnapshot().associateBy { it.id }
+        val allTransactions = transactionDao.getAllSnapshot()
+        val allBudgets = budgetDao.getAllSnapshot()
+
+        val walletIncome = allTransactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPaise }
+        val walletExpense = allTransactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPaise }
+        val walletBalance = walletIncome - walletExpense
+
+        val uniqueMonths = transactions
+            .map { YearMonth.from(DateUtils.toLocalDate(it.timestampMillis, zoneId)) }
+            .distinct()
+        val budgetCtx = resolvePdfBudgetContext(allBudgets, allTransactions, uniqueMonths, zoneId)
+
         return PdfBillExporter.buildBillData(
             transactions = transactions,
             categoriesById = categoriesById,
@@ -271,7 +373,14 @@ class SpendWiseRepository(
             title = title,
             dateFormat = settings.dateFormat,
             includeCategorySummary = includeCategorySummary,
-            zoneId = zoneId
+            zoneId = zoneId,
+            overallBudgetPaise = budgetCtx.overallBudgetPaise,
+            budgetPeriodLabel = budgetCtx.budgetPeriodLabel,
+            budgetSpentPaise = budgetCtx.budgetSpentPaise,
+            periodUnfilteredIncomePaise = null,
+            walletTotalIncomePaise = walletIncome,
+            walletAvailableBalancePaise = walletBalance,
+            isSingleReceipt = isSingleReceipt
         )
     }
 
