@@ -89,15 +89,17 @@ object DailyReminderScheduler {
 
     fun ensureNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Daily Expense Reminders",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "Scheduled reminders to log your daily expenses and income in SpendWise"
+            runCatching {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "Daily Expense Reminders",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Scheduled reminders to log your daily expenses and income in SpendWise"
+                }
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.createNotificationChannel(channel)
             }
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(channel)
         }
     }
 
@@ -115,7 +117,9 @@ object DailyReminderScheduler {
             val (hour, minute) = parseHourMinute(timeStr) ?: return@forEachIndexed
             val triggerMillis = computeNextTriggerMillis(hour, minute, now)
             val pi = buildAlarmPendingIntent(appContext, idx)
-            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
+            runCatching {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
+            }
         }
     }
 
@@ -123,8 +127,10 @@ object DailyReminderScheduler {
         val appContext = context.applicationContext
         val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         for (slot in 0 until MAX_REMINDERS_PER_DAY) {
-            val pi = buildAlarmPendingIntent(appContext, slot)
-            alarmManager.cancel(pi)
+            runCatching {
+                val pi = buildAlarmPendingIntent(appContext, slot)
+                alarmManager.cancel(pi)
+            }
         }
     }
 
@@ -165,7 +171,7 @@ object DailyReminderScheduler {
         }
 
         val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_widget_add)
+            .setSmallIcon(R.drawable.ic_notification_spendwise)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

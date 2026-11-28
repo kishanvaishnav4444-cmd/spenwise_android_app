@@ -218,6 +218,16 @@ fun SettingsScreen(
         }
     }
 
+    fun requestNotificationPermission(action: String) {
+        pendingReminderAction = action
+        runCatching {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }.onFailure {
+            pendingReminderAction = null
+            onShowMessage("Unable to open permission dialog — enable notifications in Android Settings")
+        }
+    }
+
     val csvCreateLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
@@ -490,8 +500,7 @@ fun SettingsScreen(
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                 !DailyReminderScheduler.hasNotificationPermission(context)
                             ) {
-                                pendingReminderAction = "enable"
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                requestNotificationPermission("enable")
                             } else {
                                 onDailyReminderConfigChange(true, settings.dailyReminderCount, activeTimes)
                             }
@@ -773,8 +782,7 @@ fun SettingsScreen(
                     !DailyReminderScheduler.hasNotificationPermission(context)
                 ) {
                     onDailyReminderConfigChange(false, count, times)
-                    pendingReminderAction = "enable"
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    requestNotificationPermission("enable")
                 } else {
                     onDailyReminderConfigChange(true, count, times)
                 }
@@ -783,8 +791,7 @@ fun SettingsScreen(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     !DailyReminderScheduler.hasNotificationPermission(context)
                 ) {
-                    pendingReminderAction = "test"
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    requestNotificationPermission("test")
                 } else {
                     val sent = DailyReminderScheduler.postReminderNotification(context, isTest = true)
                     onShowMessage(
