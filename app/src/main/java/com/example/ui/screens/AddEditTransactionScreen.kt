@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +28,9 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
@@ -61,13 +65,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.TransactionEntity
-import com.example.domain.model.DateFormatOption
+import com.example.domain.model.AppSettings
+import com.example.domain.model.BalanceHealth
+import com.example.domain.model.BalanceStatus
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.TransactionType
 import com.example.domain.util.CategoryIcons
@@ -75,6 +82,7 @@ import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
 import com.example.domain.util.ValidationUtils
 import com.example.ui.theme.SpendWiseTextStyles
+import com.example.ui.theme.SpendWiseThemeExtras
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -84,17 +92,22 @@ import java.time.ZoneOffset
 @Composable
 fun AddEditTransactionScreen(
     existingTransaction: TransactionEntity?,
+    initialTypeOverride: TransactionType? = null,
     categories: List<CategoryEntity>,
-    dateFormat: DateFormatOption,
+    settings: AppSettings,
+    balanceHealth: BalanceHealth,
     onSave: (TransactionEntity) -> Unit,
     onDelete: ((TransactionEntity) -> Unit)? = null,
     onManageCategories: () -> Unit,
     onBack: () -> Unit
 ) {
     val isEditing = existingTransaction != null
+    val semantic = SpendWiseThemeExtras.colors
 
-    var type by remember(existingTransaction?.id) {
-        mutableStateOf(existingTransaction?.type ?: TransactionType.EXPENSE)
+    var type by remember(existingTransaction?.id, initialTypeOverride) {
+        mutableStateOf(
+            existingTransaction?.type ?: initialTypeOverride ?: settings.defaultTransactionType
+        )
     }
     var amountInput by remember(existingTransaction?.id) {
         mutableStateOf(existingTransaction?.let { MoneyFormatter.paiseToEditableString(it.amountPaise) } ?: "")
@@ -117,7 +130,7 @@ fun AddEditTransactionScreen(
         )
     }
     var paymentMethod by remember(existingTransaction?.id) {
-        mutableStateOf(existingTransaction?.paymentMethod ?: PaymentMethod.UPI)
+        mutableStateOf(existingTransaction?.paymentMethod ?: settings.defaultPaymentMethod)
     }
     var notes by remember(existingTransaction?.id) {
         mutableStateOf(existingTransaction?.notes ?: "")
@@ -132,11 +145,13 @@ fun AddEditTransactionScreen(
         )
     }
     var tagInput by remember { mutableStateOf("") }
+    var tagError by remember { mutableStateOf<String?>(null) }
 
     var validation by remember { mutableStateOf(ValidationUtils.TransactionValidationResult()) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var pendingInsufficientSave by remember { mutableStateOf<TransactionEntity?>(null) }
 
     val availableCategories = remember(categories, type) {
         categories.filter { it.type == type }
@@ -150,13 +165,62 @@ fun AddEditTransactionScreen(
 
     val parsedPaise = remember(amountInput) { MoneyFormatter.parseRupeeInputToPaise(amountInput) }
 
+    // Available balance excluding the existing transaction if editing
+    val availableBeforeThisTx = remember(balanceHealth, existingTransaction) {
+        val base = balanceHealth.availableBalancePaise
+        if (existingTransaction == null) {
+            base
+        } else if (existingTransaction.type == TransactionType.EXPENSE) {
+            base + existingTransaction.amountPaise
+        } else {
+            base - existingTransaction.amountPaise
+        }
+    }
+
+    // Live balance impact evaluation while typing an expense
+    val liveBalanceCheck = remember(parsedPaise, type, availableBeforeThisTx, settings) {
+        if (type != TransactionType.EXPENSE || parsedPaise == null || parsedPaise <= 0L) {
+            null
+        } else {
+            ValidationUtils.validateTransaction(
+                amountPaise = parsedPaise,
+                categoryId = 1L,
+                description = "",
+                notes = "",
+                type = TransactionType.EXPENSE,
+                availableBalanceBeforeTxPaise = availableBeforeThisTx,
+                lowBalanceThresholdPaise = settings.lowBalanceThresholdPaise,
+                warnOnInsufficientBalance = settings.warnOnInsufficientBalance,
+                blockInsufficientBalance = settings.blockInsufficientBalance
+            )
+        }
+    }
+
+    val isFutureDate = remember(selectedDate) { selectedDate.isAfter(LocalDate.now()) }
+
+    fun addCurrentTag() {
+        val err = ValidationUtils.validateTag(tagInput, tags)
+        if (err != null) {
+            tagError = err
+            return
+        }
+        tags = tags + tagInput.trim()
+        tagInput = ""
+        tagError = null
+    }
+
     fun attemptSave() {
         val finalTags = buildList {
             addAll(tags)
             val pending = tagInput.trim()
             if (pending.isNotEmpty()) {
-                pending.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach {
-                    if (it !in this) add(it)
+                pending.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach { candidate ->
+                    if (size < ValidationUtils.MAX_TAGS_COUNT &&
+                        candidate.length <= ValidationUtils.MAX_TAG_LENGTH &&
+                        none { it.equals(candidate, ignoreCase = true) }
+                    ) {
+                        add(candidate)
+                    }
                 }
             }
         }
@@ -164,7 +228,12 @@ fun AddEditTransactionScreen(
             amountPaise = parsedPaise,
             categoryId = selectedCategoryId,
             description = description.trim(),
-            notes = notes.trim()
+            notes = notes.trim(),
+            type = type,
+            availableBalanceBeforeTxPaise = availableBeforeThisTx,
+            lowBalanceThresholdPaise = settings.lowBalanceThresholdPaise,
+            warnOnInsufficientBalance = settings.warnOnInsufficientBalance,
+            blockInsufficientBalance = settings.blockInsufficientBalance
         )
         validation = result
         if (!result.isValid) return
@@ -184,10 +253,18 @@ fun AddEditTransactionScreen(
             createdAtMillis = existingTransaction?.createdAtMillis ?: now,
             updatedAtMillis = now
         )
-        onSave(entity)
+
+        // If expense exceeds available balance & warnings are enabled (non-blocking mode), ask user to confirm
+        val exceedsBalance = type == TransactionType.EXPENSE && (availableBeforeThisTx - parsedPaise) < 0L
+        if (exceedsBalance && settings.warnOnInsufficientBalance && !settings.blockInsufficientBalance) {
+            pendingInsufficientSave = entity
+        } else {
+            onSave(entity)
+        }
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = { Text(if (isEditing) "Edit Transaction" else "New Transaction") },
@@ -199,7 +276,13 @@ fun AddEditTransactionScreen(
                 actions = {
                     if (isEditing && onDelete != null) {
                         IconButton(
-                            onClick = { showDeleteConfirm = true },
+                            onClick = {
+                                if (settings.confirmBeforeDelete) {
+                                    showDeleteConfirm = true
+                                } else {
+                                    onDelete(existingTransaction)
+                                }
+                            },
                             modifier = Modifier.testTag("edit_tx_delete_button")
                         ) {
                             Icon(
@@ -227,7 +310,10 @@ fun AddEditTransactionScreen(
                 TransactionType.entries.forEachIndexed { index, txType ->
                     SegmentedButton(
                         selected = type == txType,
-                        onClick = { type = txType },
+                        onClick = {
+                            type = txType
+                            validation = validation.copy(balanceError = null, balanceWarning = null)
+                        },
                         shape = SegmentedButtonDefaults.itemShape(index = index, count = 2),
                         modifier = Modifier.testTag("tx_type_${txType.name.lowercase()}")
                     ) {
@@ -236,26 +322,50 @@ fun AddEditTransactionScreen(
                 }
             }
 
-            // Amount Entry Card
+            // Amount Entry Card + Live Available Balance Pill
+            val hasBalanceError = validation.balanceError != null || liveBalanceCheck?.balanceError != null
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(
                     1.dp,
-                    if (validation.amountError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outlineVariant
+                    if (validation.amountError != null || hasBalanceError) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    }
                 )
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "Amount (INR)",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Amount (INR)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (type == TransactionType.EXPENSE) {
+                            val pillColor = when {
+                                availableBeforeThisTx <= 0L -> semantic.expense
+                                settings.lowBalanceThresholdPaise > 0L && availableBeforeThisTx <= settings.lowBalanceThresholdPaise -> semantic.warning
+                                else -> semantic.income
+                            }
+                            Text(
+                                text = "Avail: ${MoneyFormatter.formatInr(availableBeforeThisTx, trimZeroPaise = true)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = pillColor,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.testTag("tx_available_balance_label")
+                            )
+                        }
+                    }
                     Spacer(modifier = Modifier.height(6.dp))
                     OutlinedTextField(
                         value = amountInput,
                         onValueChange = { input ->
-                            // Allow digits and at most one decimal with up to 2 decimal digits
                             val cleaned = input.filter { it.isDigit() || it == '.' }
                             val parts = cleaned.split('.')
                             val valid = when {
@@ -266,8 +376,8 @@ fun AddEditTransactionScreen(
                             }
                             if (valid) {
                                 amountInput = cleaned
-                                if (validation.amountError != null) {
-                                    validation = validation.copy(amountError = null)
+                                if (validation.amountError != null || validation.balanceError != null) {
+                                    validation = validation.copy(amountError = null, balanceError = null)
                                 }
                             }
                         },
@@ -286,7 +396,7 @@ fun AddEditTransactionScreen(
                         },
                         textStyle = SpendWiseTextStyles.AmountHero,
                         singleLine = true,
-                        isError = validation.amountError != null,
+                        isError = validation.amountError != null || hasBalanceError,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Decimal,
                             imeAction = ImeAction.Next
@@ -312,6 +422,65 @@ fun AddEditTransactionScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+
+                    // Live Insufficient / Low Money Banner
+                    val activeError = validation.balanceError ?: liveBalanceCheck?.balanceError
+                    val activeWarning = liveBalanceCheck?.balanceWarning
+                    if (activeError != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = semantic.expenseContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("tx_insufficient_balance_error")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = semantic.expense, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = activeError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.expense,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    } else if (activeWarning != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        val isInsufficientWarn = activeWarning.startsWith("Insufficient")
+                        val bg = if (isInsufficientWarn) semantic.expenseContainer else semantic.warningContainer
+                        val fg = if (isInsufficientWarn) semantic.expense else semantic.warning
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = bg,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("tx_balance_warning_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isInsufficientWarn) Icons.Rounded.ErrorOutline else Icons.Rounded.WarningAmber,
+                                    contentDescription = null,
+                                    tint = fg,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = activeWarning,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = fg,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -402,33 +571,53 @@ fun AddEditTransactionScreen(
             )
 
             // Date & Time
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { showDatePicker = true },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
-                        .testTag("tx_date_button"),
-                    shape = RoundedCornerShape(14.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Rounded.CalendarToday, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(DateUtils.formatLocalDate(selectedDate, dateFormat))
+                    OutlinedButton(
+                        onClick = { showDatePicker = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("tx_date_button"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Rounded.CalendarToday, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(DateUtils.formatLocalDate(selectedDate, settings.dateFormat))
+                    }
+                    OutlinedButton(
+                        onClick = { showTimePicker = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("tx_time_button"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Rounded.AccessTime, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(DateUtils.formatTime(DateUtils.toEpochMillis(selectedDate, selectedTime)))
+                    }
                 }
-                OutlinedButton(
-                    onClick = { showTimePicker = true },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
-                        .testTag("tx_time_button"),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Icon(Icons.Rounded.AccessTime, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(DateUtils.formatTime(DateUtils.toEpochMillis(selectedDate, selectedTime)))
+                if (isFutureDate) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Note: Selected date is in the future.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -452,7 +641,10 @@ fun AddEditTransactionScreen(
 
             // Optional Tags
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Tags (optional)", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Tags (optional · ${tags.size}/${ValidationUtils.MAX_TAGS_COUNT})",
+                    style = MaterialTheme.typography.titleSmall
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -460,29 +652,22 @@ fun AddEditTransactionScreen(
                 ) {
                     OutlinedTextField(
                         value = tagInput,
-                        onValueChange = { tagInput = it },
+                        onValueChange = {
+                            if (it.length <= ValidationUtils.MAX_TAG_LENGTH) {
+                                tagInput = it
+                                tagError = null
+                            }
+                        },
                         placeholder = { Text("Add tag (e.g. office, weekend)") },
                         singleLine = true,
+                        isError = tagError != null,
+                        supportingText = tagError?.let { msg -> { Text(msg) } },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = {
-                            val t = tagInput.trim()
-                            if (t.isNotEmpty() && t !in tags) {
-                                tags = tags + t
-                                tagInput = ""
-                            }
-                        }),
+                        keyboardActions = KeyboardActions(onDone = { addCurrentTag() }),
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp)
                     )
-                    IconButton(
-                        onClick = {
-                            val t = tagInput.trim()
-                            if (t.isNotEmpty() && t !in tags) {
-                                tags = tags + t
-                                tagInput = ""
-                            }
-                        }
-                    ) {
+                    IconButton(onClick = { addCurrentTag() }) {
                         Icon(Icons.Rounded.Add, contentDescription = "Add tag")
                     }
                 }
@@ -585,6 +770,33 @@ fun AddEditTransactionScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showTimePicker = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    pendingInsufficientSave?.let { entityToSave ->
+        val shortfall = MoneyFormatter.formatInr(entityToSave.amountPaise - availableBeforeThisTx)
+        val avail = MoneyFormatter.formatInr(availableBeforeThisTx.coerceAtLeast(0L))
+        AlertDialog(
+            onDismissRequest = { pendingInsufficientSave = null },
+            title = { Text("Insufficient Balance") },
+            text = {
+                Text(
+                    "This ${MoneyFormatter.formatInr(entityToSave.amountPaise)} expense exceeds your available balance ($avail) by $shortfall. Do you still want to record it?"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingInsufficientSave = null
+                        onSave(entityToSave)
+                    }
+                ) {
+                    Text("Save Anyway")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingInsufficientSave = null }) { Text("Cancel") }
             }
         )
     }

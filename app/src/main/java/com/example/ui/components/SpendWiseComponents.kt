@@ -7,8 +7,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -19,18 +22,32 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.EditCalendar
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,8 +69,42 @@ import com.example.domain.model.TransactionType
 import com.example.domain.util.CategoryIcons
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
+import com.example.domain.util.ValidationUtils
 import com.example.ui.theme.SpendWiseTextStyles
 import com.example.ui.theme.SpendWiseThemeExtras
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+
+/**
+ * Branded SpendWise logo with crisp rounded borders & subtle shadow elevation.
+ */
+@Composable
+fun SpendWiseLogoBadge(
+    modifier: Modifier = Modifier,
+    size: Dp = 84.dp,
+    cornerRadius: Dp = 24.dp,
+    borderColor: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+    borderWidth: Dp = 2.dp,
+    shadowElevation: Dp = 6.dp
+) {
+    Surface(
+        modifier = modifier.size(size),
+        shape = RoundedCornerShape(cornerRadius),
+        border = BorderStroke(borderWidth, borderColor),
+        shadowElevation = shadowElevation,
+        color = Color(0xFF0B4030)
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.img_spendwise_icon_clean),
+            contentDescription = "SpendWise app logo",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(cornerRadius))
+        )
+    }
+}
 
 @Composable
 fun CategoryBadge(
@@ -88,8 +139,15 @@ fun PeriodSwitcherBar(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onResetToday: () -> Unit,
+    onOpenCustomRange: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val types = if (onOpenCustomRange != null) {
+        PeriodType.entries
+    } else {
+        listOf(PeriodType.WEEK, PeriodType.MONTH, PeriodType.YEAR)
+    }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -99,25 +157,34 @@ fun PeriodSwitcherBar(
                 .fillMaxWidth()
                 .testTag("period_type_switcher")
         ) {
-            PeriodType.entries.forEachIndexed { index, type ->
+            types.forEachIndexed { index, type ->
                 SegmentedButton(
                     selected = selectedType == type,
-                    onClick = { onTypeSelected(type) },
-                    shape = SegmentedButtonDefaults.itemShape(index = index, count = PeriodType.entries.size),
+                    onClick = {
+                        if (type == PeriodType.CUSTOM && onOpenCustomRange != null) {
+                            onOpenCustomRange()
+                        } else {
+                            onTypeSelected(type)
+                        }
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = types.size),
                     modifier = Modifier.testTag("period_tab_${type.name.lowercase()}")
                 ) {
                     Text(
                         text = type.label,
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
 
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
+            tonalElevation = 1.dp
         ) {
             Row(
                 modifier = Modifier
@@ -136,18 +203,37 @@ fun PeriodSwitcherBar(
                     )
                 }
 
-                Text(
-                    text = periodLabel,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onResetToday() }
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            if (selectedType == PeriodType.CUSTOM && onOpenCustomRange != null) {
+                                onOpenCustomRange()
+                            } else {
+                                onResetToday()
+                            }
+                        }
                         .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .testTag("period_label_text")
-                )
+                        .testTag("period_label_text"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (selectedType == PeriodType.CUSTOM) {
+                        Icon(
+                            imageVector = Icons.Rounded.EditCalendar,
+                            contentDescription = "Edit custom range",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = periodLabel,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
                 IconButton(
                     onClick = onNext,
@@ -159,6 +245,163 @@ fun PeriodSwitcherBar(
                     )
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun CustomDateRangeDialog(
+    initialStartDate: LocalDate,
+    initialEndDate: LocalDate,
+    dateFormat: DateFormatOption,
+    onDismiss: () -> Unit,
+    onApply: (LocalDate, LocalDate) -> Unit
+) {
+    val today = remember { LocalDate.now() }
+    var startDate by remember { mutableStateOf(initialStartDate) }
+    var endDate by remember { mutableStateOf(initialEndDate) }
+    var pickingStart by remember { mutableStateOf(false) }
+    var pickingEnd by remember { mutableStateOf(false) }
+
+    val rangeError = ValidationUtils.validateDateRange(startDate, endDate)
+
+    // Indian Financial Year: April 1 to March 31
+    val fyStartYear = if (today.monthValue >= 4) today.year else today.year - 1
+    val fyStart = LocalDate.of(fyStartYear, 4, 1)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Select Date Range") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Quick presets",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val presets = listOf(
+                        "Last 7 days" to (today.minusDays(6) to today),
+                        "Last 30 days" to (today.minusDays(29) to today),
+                        "Last 90 days" to (today.minusDays(89) to today),
+                        "This FY" to (fyStart to today)
+                    )
+                    presets.forEach { (label, pair) ->
+                        val isSelected = startDate == pair.first && endDate == pair.second
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                startDate = pair.first
+                                endDate = pair.second
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Custom dates",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { pickingStart = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("custom_range_from_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Column(horizontalAlignment = Alignment.Start) {
+                            Text("From", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(DateUtils.formatLocalDate(startDate, dateFormat), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { pickingEnd = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("custom_range_to_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Column(horizontalAlignment = Alignment.Start) {
+                            Text("To", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(DateUtils.formatLocalDate(endDate, dateFormat), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+
+                if (rangeError != null) {
+                    Text(
+                        text = rangeError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = rangeError == null,
+                onClick = { onApply(startDate, endDate) },
+                modifier = Modifier.testTag("custom_range_apply_button")
+            ) {
+                Text("Apply Range")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+
+    if (pickingStart) {
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = startDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { pickingStart = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickerState.selectedDateMillis?.let { ms ->
+                        startDate = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                    }
+                    pickingStart = false
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { pickingStart = false }) { Text("Cancel") } }
+        ) {
+            DatePicker(state = pickerState)
+        }
+    }
+
+    if (pickingEnd) {
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = endDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { pickingEnd = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickerState.selectedDateMillis?.let { ms ->
+                        endDate = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                    }
+                    pickingEnd = false
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { pickingEnd = false }) { Text("Cancel") } }
+        ) {
+            DatePicker(state = pickerState)
         }
     }
 }
@@ -244,7 +487,8 @@ fun EmptyLedgerCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(
             modifier = Modifier

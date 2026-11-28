@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -7,6 +9,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -39,11 +43,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.export.PdfBillData
+import com.example.data.export.PdfBillExporter
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.domain.model.DateFormatOption
@@ -53,6 +62,11 @@ import com.example.domain.util.MoneyFormatter
 import com.example.ui.components.CategoryBadge
 import com.example.ui.theme.SpendWiseTextStyles
 import com.example.ui.theme.SpendWiseThemeExtras
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -60,13 +74,40 @@ fun TransactionDetailScreen(
     transaction: TransactionEntity?,
     category: CategoryEntity?,
     dateFormat: DateFormatOption,
+    confirmBeforeDelete: Boolean = true,
     onEdit: (Long) -> Unit,
     onDelete: (TransactionEntity) -> Unit,
+    onBuildReceiptPdf: suspend (TransactionEntity) -> PdfBillData,
+    onShowMessage: (String) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val primaryArgb = MaterialTheme.colorScheme.primary.toArgb()
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
+    val receiptPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val tx = transaction ?: return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                val billData = onBuildReceiptPdf(tx)
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { os ->
+                        PdfBillExporter.writeBillPdf(os, billData, accentColorArgb = primaryArgb)
+                    } ?: error("Unable to open destination file")
+                }
+                onShowMessage("Saved transaction bill PDF")
+            } catch (e: Exception) {
+                onShowMessage("PDF export failed: ${e.message ?: "unknown error"}")
+            }
+        }
+    }
+
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = { Text("Transaction Details") },
@@ -78,13 +119,24 @@ fun TransactionDetailScreen(
                 actions = {
                     if (transaction != null) {
                         IconButton(
+                            onClick = {
+                                val stamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+                                receiptPdfLauncher.launch("spendwise_receipt_${transaction.id}_$stamp.pdf")
+                            },
+                            modifier = Modifier.testTag("detail_pdf_icon_button")
+                        ) {
+                            Icon(Icons.Rounded.ReceiptLong, contentDescription = "Export receipt PDF")
+                        }
+                        IconButton(
                             onClick = { onEdit(transaction.id) },
                             modifier = Modifier.testTag("detail_edit_icon_button")
                         ) {
                             Icon(Icons.Rounded.Edit, contentDescription = "Edit transaction")
                         }
                         IconButton(
-                            onClick = { showDeleteConfirm = true },
+                            onClick = {
+                                if (confirmBeforeDelete) showDeleteConfirm = true else onDelete(transaction)
+                            },
                             modifier = Modifier.testTag("detail_delete_icon_button")
                         ) {
                             Icon(
@@ -231,12 +283,30 @@ fun TransactionDetailScreen(
                 }
             }
 
+            OutlinedButton(
+                onClick = {
+                    val stamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+                    receiptPdfLauncher.launch("spendwise_receipt_${transaction.id}_$stamp.pdf")
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("detail_export_pdf_button"),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Rounded.ReceiptLong, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Download Bill / Receipt PDF")
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedButton(
-                    onClick = { showDeleteConfirm = true },
+                    onClick = {
+                        if (confirmBeforeDelete) showDeleteConfirm = true else onDelete(transaction)
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .height(50.dp),

@@ -13,8 +13,8 @@ import android.widget.RemoteViews
 import com.example.MainActivity
 import com.example.R
 import com.example.data.local.SpendWiseDatabase
+import com.example.data.preferences.SettingsDataStore
 import com.example.domain.analytics.BudgetAlertState
-import com.example.domain.model.FirstDayOfWeekOption
 import com.example.domain.model.PeriodType
 import com.example.domain.util.DateUtils
 import com.example.ui.navigation.SpendWiseRoutes
@@ -55,19 +55,23 @@ class BudgetSummaryWidgetProvider : AppWidgetProvider() {
 
         suspend fun loadCurrentMonthWidgetState(context: Context): BudgetWidgetState {
             val db = SpendWiseDatabase.getInstance(context)
+            val appSettings = SettingsDataStore(context).getSnapshot()
             val zone = ZoneId.systemDefault()
             val today = LocalDate.now(zone)
             val ym = YearMonth.from(today)
-            val range = DateUtils.getPeriodRange(PeriodType.MONTH, ym.atDay(1), FirstDayOfWeekOption.MONDAY, zone)
+            val range = DateUtils.getPeriodRange(PeriodType.MONTH, ym.atDay(1), appSettings.firstDayOfWeek, zone)
 
             val monthBudgets = db.budgetDao().getForMonthSnapshot(ym.year, ym.monthValue)
             val monthTransactions = db.transactionDao().getInRangeSnapshot(range.startMillis, range.endExclusiveMillis)
+            val categoriesById = db.categoryDao().getAllSnapshot().associateBy { it.id }
 
             return BudgetWidgetCalculator.compute(
                 monthBudgets = monthBudgets,
                 monthTransactions = monthTransactions,
+                categoriesById = categoriesById,
                 today = today,
-                zoneId = zone
+                zoneId = zone,
+                warningThresholdPercent = appSettings.budgetWarningPercent
             )
         }
 
@@ -85,6 +89,20 @@ class BudgetSummaryWidgetProvider : AppWidgetProvider() {
                 BudgetAlertState.NORMAL -> Color.WHITE
             }
             views.setTextColor(R.id.widget_primary_amount, amountColor)
+
+            // Low / Exceeded budget alert strip
+            if (!state.lowBudgetAlertText.isNullOrBlank()) {
+                views.setViewVisibility(R.id.widget_low_budget_alert, View.VISIBLE)
+                views.setTextViewText(R.id.widget_low_budget_alert, state.lowBudgetAlertText)
+                val alertTextColor = if (state.alertState == BudgetAlertState.EXCEEDED) {
+                    Color.parseColor("#FECACA")
+                } else {
+                    Color.parseColor("#FEF3C7")
+                }
+                views.setTextColor(R.id.widget_low_budget_alert, alertTextColor)
+            } else {
+                views.setViewVisibility(R.id.widget_low_budget_alert, View.GONE)
+            }
 
             // Toggle progress bar drawable by budget alert state
             if (!state.hasBudget) {
@@ -165,10 +183,6 @@ object SpendWiseWidgetUpdater {
         }
     }
 
-    /**
-     * Prompts the user's launcher to pin the SpendWise home screen widget on Android 8.0+.
-     * Returns true if the system pin dialog was requested, false if unsupported by the launcher.
-     */
     fun requestPinWidget(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         val manager = AppWidgetManager.getInstance(context)

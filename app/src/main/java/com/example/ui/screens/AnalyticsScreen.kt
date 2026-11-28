@@ -16,9 +16,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CompareArrows
+import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Category
-import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Card
@@ -27,6 +27,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -39,6 +43,7 @@ import com.example.domain.model.PeriodType
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
 import com.example.ui.components.CategoryDonutChart
+import com.example.ui.components.CustomDateRangeDialog
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.IncomeExpenseLineChart
 import com.example.ui.components.PeriodSwitcherBar
@@ -47,12 +52,14 @@ import com.example.ui.components.SpendingBarChart
 import com.example.ui.theme.SpendWiseTextStyles
 import com.example.ui.theme.SpendWiseThemeExtras
 import com.example.ui.viewmodel.AnalyticsUiState
+import java.time.LocalDate
 import kotlin.math.abs
 
 @Composable
 fun AnalyticsScreen(
     state: AnalyticsUiState,
     onPeriodTypeChange: (PeriodType) -> Unit,
+    onCustomDateRangeSelected: (LocalDate, LocalDate) -> Unit,
     onShiftPeriod: (Long) -> Unit,
     onResetPeriod: () -> Unit,
     onCategoryDrilldown: (Long, Long, Long) -> Unit,
@@ -61,6 +68,7 @@ fun AnalyticsScreen(
 ) {
     val snapshot = state.snapshot
     val semantic = SpendWiseThemeExtras.colors
+    var showCustomRangeDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier
@@ -91,7 +99,8 @@ fun AnalyticsScreen(
                 onTypeSelected = onPeriodTypeChange,
                 onPrevious = { onShiftPeriod(-1L) },
                 onNext = { onShiftPeriod(1L) },
-                onResetToday = onResetPeriod
+                onResetToday = onResetPeriod,
+                onOpenCustomRange = { showCustomRangeDialog = true }
             )
         }
 
@@ -166,6 +175,7 @@ fun AnalyticsScreen(
                     PeriodType.WEEK -> "Daily Spending (Week)"
                     PeriodType.MONTH -> "Daily Spending (Month)"
                     PeriodType.YEAR -> "Monthly Spending (Year)"
+                    PeriodType.CUSTOM -> "Spending Breakdown (Custom Range)"
                 }
                 AnalyticsChartCard(
                     title = barTitle,
@@ -205,7 +215,7 @@ fun AnalyticsScreen(
                         modifier = Modifier.weight(1f)
                     )
                     InsightMetricCard(
-                        icon = Icons.Rounded.EventNote,
+                        icon = Icons.AutoMirrored.Rounded.EventNote,
                         title = "Highest Spend Day",
                         value = snapshot.highestDay?.let {
                             MoneyFormatter.formatInr(it.totalPaise, trimZeroPaise = true)
@@ -237,7 +247,7 @@ fun AnalyticsScreen(
                         detail = when (state.periodType) {
                             PeriodType.YEAR -> "Per elapsed month"
                             PeriodType.MONTH -> "This month total"
-                            PeriodType.WEEK -> "30-day run rate"
+                            PeriodType.WEEK, PeriodType.CUSTOM -> "30-day run rate"
                         },
                         modifier = Modifier.weight(1f)
                     )
@@ -303,6 +313,19 @@ fun AnalyticsScreen(
                 }
             }
         }
+    }
+
+    if (showCustomRangeDialog) {
+        CustomDateRangeDialog(
+            initialStartDate = state.customStartDate,
+            initialEndDate = state.customEndDate,
+            dateFormat = state.settings.dateFormat,
+            onDismiss = { showCustomRangeDialog = false },
+            onApply = { start, end ->
+                showCustomRangeDialog = false
+                onCustomDateRangeSelected(start, end)
+            }
+        )
     }
 }
 

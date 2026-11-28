@@ -1,27 +1,42 @@
 package com.example.domain.util
 
+import com.example.domain.model.TransactionType
+import java.time.LocalDate
+
 object ValidationUtils {
     const val MAX_DESCRIPTION_LENGTH = 200
     const val MAX_NOTES_LENGTH = 1000
     const val MAX_CATEGORY_NAME_LENGTH = 40
+    const val MAX_TAG_LENGTH = 25
+    const val MAX_TAGS_COUNT = 10
     const val MAX_AMOUNT_PAISE = MoneyFormatter.MAX_AMOUNT_PAISE
 
     data class TransactionValidationResult(
         val amountError: String? = null,
         val categoryError: String? = null,
         val descriptionError: String? = null,
-        val notesError: String? = null
+        val notesError: String? = null,
+        val balanceError: String? = null,
+        val balanceWarning: String? = null
     ) {
         val isValid: Boolean
-            get() = amountError == null && categoryError == null &&
-                descriptionError == null && notesError == null
+            get() = amountError == null &&
+                categoryError == null &&
+                descriptionError == null &&
+                notesError == null &&
+                balanceError == null
     }
 
     fun validateTransaction(
         amountPaise: Long?,
         categoryId: Long?,
         description: String,
-        notes: String
+        notes: String,
+        type: TransactionType = TransactionType.EXPENSE,
+        availableBalanceBeforeTxPaise: Long? = null,
+        lowBalanceThresholdPaise: Long = 0L,
+        warnOnInsufficientBalance: Boolean = false,
+        blockInsufficientBalance: Boolean = false
     ): TransactionValidationResult {
         val amountErr = when {
             amountPaise == null || amountPaise <= 0L ->
@@ -49,11 +64,33 @@ object ValidationUtils {
             null
         }
 
+        var balError: String? = null
+        var balWarning: String? = null
+
+        if (amountErr == null && amountPaise != null && type == TransactionType.EXPENSE && availableBalanceBeforeTxPaise != null) {
+            val projectedBalance = availableBalanceBeforeTxPaise - amountPaise
+            if (projectedBalance < 0L) {
+                val shortfall = MoneyFormatter.formatInr(-projectedBalance)
+                val avail = MoneyFormatter.formatInr(availableBalanceBeforeTxPaise.coerceAtLeast(0L))
+                if (blockInsufficientBalance) {
+                    balError = "Insufficient balance ($avail available; short by $shortfall). Add income first or turn off strict balance check in Settings."
+                } else if (warnOnInsufficientBalance) {
+                    balWarning = "Insufficient money: This expense exceeds your available balance ($avail) by $shortfall."
+                }
+            } else if (lowBalanceThresholdPaise > 0L && projectedBalance <= lowBalanceThresholdPaise && warnOnInsufficientBalance) {
+                val afterText = MoneyFormatter.formatInr(projectedBalance)
+                val threshText = MoneyFormatter.formatInr(lowBalanceThresholdPaise, trimZeroPaise = true)
+                balWarning = "Low money alert: Balance will drop to $afterText (at or below your $threshText threshold)."
+            }
+        }
+
         return TransactionValidationResult(
             amountError = amountErr,
             categoryError = categoryErr,
             descriptionError = descErr,
-            notesError = notesErr
+            notesError = notesErr,
+            balanceError = balError,
+            balanceWarning = balWarning
         )
     }
 
@@ -61,6 +98,37 @@ object ValidationUtils {
         limitPaise == null || limitPaise <= 0L -> "Budget must be greater than ₹0"
         limitPaise > MAX_AMOUNT_PAISE -> "Budget cannot exceed ₹99,99,99,999"
         else -> null
+    }
+
+    fun validateLowBalanceThreshold(paise: Long?): String? = when {
+        paise == null || paise < 0L -> "Enter ₹0 or a valid amount"
+        paise > MAX_AMOUNT_PAISE -> "Threshold cannot exceed ₹99,99,99,999"
+        else -> null
+    }
+
+    fun validateAmountRange(minPaise: Long?, maxPaise: Long?): String? =
+        if (minPaise != null && maxPaise != null && minPaise > maxPaise) {
+            "Minimum amount cannot exceed maximum amount"
+        } else {
+            null
+        }
+
+    fun validateDateRange(startDate: LocalDate?, endDate: LocalDate?): String? =
+        if (startDate != null && endDate != null && startDate.isAfter(endDate)) {
+            "Start date cannot be after end date"
+        } else {
+            null
+        }
+
+    fun validateTag(rawTag: String, existingTags: List<String>): String? {
+        val cleaned = rawTag.trim()
+        return when {
+            cleaned.isEmpty() -> "Enter a tag name"
+            cleaned.length > MAX_TAG_LENGTH -> "Tag cannot exceed $MAX_TAG_LENGTH characters"
+            existingTags.size >= MAX_TAGS_COUNT -> "You can add up to $MAX_TAGS_COUNT tags"
+            existingTags.any { it.equals(cleaned, ignoreCase = true) } -> "Tag already added"
+            else -> null
+        }
     }
 
     fun validateCategoryName(name: String, existingNames: Set<String>): String? {

@@ -3,25 +3,28 @@ package com.example.data.export
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.domain.model.DateFormatOption
+import com.example.domain.model.TransactionType
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
 import java.time.ZoneId
 
 /**
  * Exports transactions to RFC 4180 CSV encoded in UTF-8 with BOM so Excel & Google Sheets
- * detect UTF-8 automatically and treat INR amounts as plain numbers.
+ * detect UTF-8 automatically, treat INR amounts as plain numbers, and safely neutralize CSV formulas.
  */
 object CsvExporter {
 
     private const val UTF8_BOM = "\uFEFF"
-    private const val HEADER = "Date,Time,Type,Category,Description,Amount (INR),Payment Method,Tags,Notes"
+    private const val HEADER =
+        "Date,Time,Type,Category,Description,Amount (INR),Signed Amount (INR),Payment Method,Tags,Notes"
 
     fun generateCsv(
         transactions: List<TransactionEntity>,
         categoriesById: Map<Long, CategoryEntity>,
         dateFormat: DateFormatOption = DateFormatOption.DD_MM_YYYY,
         zoneId: ZoneId = ZoneId.systemDefault(),
-        includeBom: Boolean = true
+        includeBom: Boolean = true,
+        includeSummaryRow: Boolean = false
     ): String {
         val sb = StringBuilder()
         if (includeBom) sb.append(UTF8_BOM)
@@ -31,37 +34,77 @@ object CsvExporter {
             compareByDescending<TransactionEntity> { it.timestampMillis }.thenByDescending { it.id }
         )
 
+        var totalIncomePaise = 0L
+        var totalExpensePaise = 0L
+
         for (tx in sorted) {
             val dateStr = DateUtils.formatDate(tx.timestampMillis, dateFormat, zoneId)
             val timeStr = DateUtils.formatTime24(tx.timestampMillis, zoneId)
             val typeStr = tx.type.label
             val categoryName = categoriesById[tx.categoryId]?.name ?: "Unknown"
             val plainAmount = MoneyFormatter.paiseToPlainDecimal(tx.amountPaise)
+            val signedPaise = if (tx.type == TransactionType.EXPENSE) -tx.amountPaise else tx.amountPaise
+            val signedAmount = MoneyFormatter.paiseToPlainDecimal(signedPaise)
             val methodStr = tx.paymentMethod.label
 
-            sb.append(escapeCsv(dateStr)).append(',')
-            sb.append(escapeCsv(timeStr)).append(',')
-            sb.append(escapeCsv(typeStr)).append(',')
-            sb.append(escapeCsv(categoryName)).append(',')
-            sb.append(escapeCsv(tx.description)).append(',')
+            if (tx.type == TransactionType.INCOME) {
+                totalIncomePaise += tx.amountPaise
+            } else {
+                totalExpensePaise += tx.amountPaise
+            }
+
+            sb.append(escapeTextCell(dateStr)).append(',')
+            sb.append(escapeTextCell(timeStr)).append(',')
+            sb.append(escapeTextCell(typeStr)).append(',')
+            sb.append(escapeTextCell(categoryName)).append(',')
+            sb.append(escapeTextCell(tx.description)).append(',')
             sb.append(plainAmount).append(',')
-            sb.append(escapeCsv(methodStr)).append(',')
-            sb.append(escapeCsv(tx.tags)).append(',')
-            sb.append(escapeCsv(tx.notes)).append("\r\n")
+            sb.append(signedAmount).append(',')
+            sb.append(escapeTextCell(methodStr)).append(',')
+            sb.append(escapeTextCell(tx.tags)).append(',')
+            sb.append(escapeTextCell(tx.notes)).append("\r\n")
+        }
+
+        if (includeSummaryRow && sorted.isNotEmpty()) {
+            val netPaise = totalIncomePaise - totalExpensePaise
+            sb.append("\r\n")
+            sb.append(",,,Summary,Total Income,")
+                .append(MoneyFormatter.paiseToPlainDecimal(totalIncomePaise))
+                .append(',')
+                .append(MoneyFormatter.paiseToPlainDecimal(totalIncomePaise))
+                .append(",,,\r\n")
+            sb.append(",,,Summary,Total Expenses,")
+                .append(MoneyFormatter.paiseToPlainDecimal(totalExpensePaise))
+                .append(',')
+                .append(MoneyFormatter.paiseToPlainDecimal(-totalExpensePaise))
+                .append(",,,\r\n")
+            sb.append(",,,Summary,Net Savings,")
+                .append(MoneyFormatter.paiseToPlainDecimal(netPaise))
+                .append(',')
+                .append(MoneyFormatter.paiseToPlainDecimal(netPaise))
+                .append(",,,\r\n")
         }
 
         return sb.toString()
     }
 
-    internal fun escapeCsv(value: String): String {
-        val needsQuotes = value.contains(',') ||
-            value.contains('"') ||
-            value.contains('\n') ||
-            value.contains('\r')
-        return if (needsQuotes) {
-            "\"${value.replace("\"", "\"\"")}\""
+    /**
+     * RFC 4180 CSV escaping plus spreadsheet formula-injection neutralization for text cells.
+     */
+    internal fun escapeTextCell(rawValue: String): String {
+        val safeValue = if (rawValue.isNotEmpty() && rawValue[0] in charArrayOf('=', '+', '-', '@', '\t', '\r')) {
+            "'$rawValue"
         } else {
-            value
+            rawValue
+        }
+        val needsQuotes = safeValue.contains(',') ||
+            safeValue.contains('"') ||
+            safeValue.contains('\n') ||
+            safeValue.contains('\r')
+        return if (needsQuotes) {
+            "\"${safeValue.replace("\"", "\"\"")}\""
+        } else {
+            safeValue
         }
     }
 }

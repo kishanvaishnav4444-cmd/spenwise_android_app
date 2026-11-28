@@ -1,33 +1,70 @@
 package com.example
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.SpendWiseDatabase
 import com.example.data.preferences.SettingsDataStore
 import com.example.data.repository.SpendWiseRepository
+import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
+import com.example.domain.model.ThemePalette
+import com.example.notifications.DailyReminderScheduler
+import com.example.ui.components.SpendWiseLogoBadge
 import com.example.ui.navigation.SpendWiseRootApp
 import com.example.ui.security.AppLockScreen
 import com.example.ui.security.BiometricHelper
 import com.example.ui.theme.SpendWiseTheme
+import com.example.ui.theme.SpendWiseThemeExtras
 import com.example.ui.viewmodel.SpendWiseViewModel
 import com.example.widget.SpendWiseWidgetUpdater
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 class MainActivity : FragmentActivity() {
 
@@ -39,16 +76,23 @@ class MainActivity : FragmentActivity() {
         val repo = SpendWiseRepository(
             database = db,
             settingsDataStore = settingsStore,
-            onLedgerDataChanged = { SpendWiseWidgetUpdater.requestUpdate(applicationContext) }
+            onLedgerDataChanged = { SpendWiseWidgetUpdater.requestUpdate(applicationContext) },
+            onRemindersChanged = { DailyReminderScheduler.syncReminders(applicationContext, it) }
         )
         SpendWiseViewModel.Factory(repo)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { splashScreenView ->
+                splashScreenView.remove()
+            }
+        }
         enableEdgeToEdge()
         captureIntentDestination(intent)
         SpendWiseWidgetUpdater.requestUpdate(applicationContext)
+        DailyReminderScheduler.ensureNotificationChannel(applicationContext)
 
         val canUseBiometric = BiometricHelper.canAuthenticate(this)
 
@@ -57,8 +101,16 @@ class MainActivity : FragmentActivity() {
             val pendingRoute by pendingDestination.collectAsStateWithLifecycle()
             var isUnlocked by rememberSaveable { mutableStateOf(false) }
             var lockError by rememberSaveable { mutableStateOf<String?>(null) }
+            var splashFinished by rememberSaveable { mutableStateOf(false) }
 
             val activeSettings = loadedSettings
+
+            LaunchedEffect(activeSettings) {
+                if (activeSettings != null && activeSettings.dailyReminderEnabled) {
+                    DailyReminderScheduler.syncReminders(applicationContext, activeSettings)
+                }
+            }
+
             val needsLock = activeSettings != null &&
                 activeSettings.biometricLockEnabled &&
                 canUseBiometric &&
@@ -78,33 +130,46 @@ class MainActivity : FragmentActivity() {
                 )
             }
 
-            LaunchedEffect(needsLock) {
-                if (needsLock) {
+            LaunchedEffect(needsLock, splashFinished) {
+                if (needsLock && splashFinished) {
                     triggerAuth()
                 }
             }
 
-            SpendWiseTheme(themeMode = activeSettings?.themeMode ?: ThemeMode.SYSTEM) {
-                when {
-                    activeSettings == null -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(MaterialTheme.colorScheme.background)
-                        )
+            SpendWiseTheme(
+                themeMode = activeSettings?.themeMode ?: ThemeMode.SYSTEM,
+                themePalette = activeSettings?.themePalette ?: ThemePalette.EMERALD,
+                textColorTheme = activeSettings?.textColorTheme ?: TextColorTheme.DEFAULT
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                ) {
+                    if (activeSettings != null && splashFinished) {
+                        if (needsLock) {
+                            AppLockScreen(
+                                errorMessage = lockError,
+                                onUnlockClick = { triggerAuth() }
+                            )
+                        } else {
+                            SpendWiseRootApp(
+                                viewModel = viewModel,
+                                canUseBiometricLock = canUseBiometric,
+                                pendingDestination = pendingRoute,
+                                onConsumePendingDestination = { pendingDestination.value = null }
+                            )
+                        }
                     }
-                    needsLock -> {
-                        AppLockScreen(
-                            errorMessage = lockError,
-                            onUnlockClick = { triggerAuth() }
-                        )
-                    }
-                    else -> {
-                        SpendWiseRootApp(
-                            viewModel = viewModel,
-                            canUseBiometricLock = canUseBiometric,
-                            pendingDestination = pendingRoute,
-                            onConsumePendingDestination = { pendingDestination.value = null }
+
+                    AnimatedVisibility(
+                        visible = !splashFinished || activeSettings == null,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(340)) + scaleOut(targetScale = 1.06f, animationSpec = tween(340))
+                    ) {
+                        SpendWiseStartupSplash(
+                            settingsReady = activeSettings != null,
+                            onAnimationComplete = { splashFinished = true }
                         )
                     }
                 }
@@ -130,5 +195,122 @@ class MainActivity : FragmentActivity() {
         const val EXTRA_NAV_DESTINATION = "com.example.EXTRA_NAV_DESTINATION"
         const val ACTION_WIDGET_ADD_TRANSACTION = "com.example.ACTION_WIDGET_ADD_TRANSACTION"
         const val ACTION_WIDGET_OPEN_BUDGETS = "com.example.ACTION_WIDGET_OPEN_BUDGETS"
+    }
+}
+
+@Composable
+private fun SpendWiseStartupSplash(
+    settingsReady: Boolean,
+    onAnimationComplete: () -> Unit
+) {
+    val semantic = SpendWiseThemeExtras.colors
+    val logoScale = remember { Animatable(0.70f) }
+    val logoAlpha = remember { Animatable(0f) }
+    val ringScale = remember { Animatable(0.85f) }
+    val ringAlpha = remember { Animatable(0.55f) }
+    val textAlpha = remember { Animatable(0f) }
+    val textOffsetY = remember { Animatable(24f) }
+
+    LaunchedEffect(Unit) {
+        launch {
+            logoAlpha.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
+        }
+        launch {
+            logoScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+        launch {
+            ringScale.animateTo(1.38f, tween(780, easing = FastOutSlowInEasing))
+        }
+        launch {
+            ringAlpha.animateTo(0f, tween(780, easing = FastOutSlowInEasing))
+        }
+        delay(220)
+        launch {
+            textAlpha.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
+        }
+        launch {
+            textOffsetY.animateTo(0f, tween(380, easing = FastOutSlowInEasing))
+        }
+    }
+
+    LaunchedEffect(settingsReady) {
+        if (settingsReady) {
+            delay(760)
+            onAnimationComplete()
+        }
+    }
+
+    val splashGradient = Brush.verticalGradient(
+        colors = listOf(
+            semantic.heroGradientStart,
+            semantic.heroGradientMid,
+            semantic.heroGradientEnd
+        )
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(splashGradient),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                // Expanding soft rounded halo ring behind the rounded logo
+                Box(
+                    modifier = Modifier
+                        .size(116.dp)
+                        .scale(ringScale.value)
+                        .alpha(ringAlpha.value)
+                        .border(
+                            width = 2.dp,
+                            color = Color.White.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(34.dp)
+                        )
+                )
+
+                SpendWiseLogoBadge(
+                    size = 98.dp,
+                    cornerRadius = 28.dp,
+                    borderColor = Color.White.copy(alpha = 0.55f),
+                    borderWidth = 2.5.dp,
+                    shadowElevation = 14.dp,
+                    modifier = Modifier
+                        .scale(logoScale.value)
+                        .alpha(logoAlpha.value)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .alpha(textAlpha.value)
+                    .offset { IntOffset(0, textOffsetY.value.roundToInt()) }
+            ) {
+                Text(
+                    text = "SpendWise",
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Private Personal Finance · India",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.80f)
+                )
+            }
+        }
     }
 }

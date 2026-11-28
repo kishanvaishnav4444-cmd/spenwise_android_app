@@ -5,13 +5,18 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppSettings
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
+import com.example.domain.model.PaymentMethod
+import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
+import com.example.domain.model.ThemePalette
+import com.example.domain.model.TransactionType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -24,17 +29,45 @@ class SettingsDataStore(private val context: Context) {
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val THEME_PALETTE = stringPreferencesKey("theme_palette")
+        val TEXT_COLOR_THEME = stringPreferencesKey("text_color_theme")
         val DATE_FORMAT = stringPreferencesKey("date_format")
         val FIRST_DAY_OF_WEEK = stringPreferencesKey("first_day_of_week")
         val BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock_enabled")
         val LAST_BACKUP_MILLIS = longPreferencesKey("last_backup_timestamp_millis")
+        val LOW_BALANCE_THRESHOLD_PAISE = longPreferencesKey("low_balance_threshold_paise")
+        val BUDGET_WARNING_PERCENT = intPreferencesKey("budget_warning_percent")
+        val WARN_INSUFFICIENT_BALANCE = booleanPreferencesKey("warn_on_insufficient_balance")
+        val BLOCK_INSUFFICIENT_BALANCE = booleanPreferencesKey("block_insufficient_balance")
+        val DEFAULT_PAYMENT_METHOD = stringPreferencesKey("default_payment_method")
+        val DEFAULT_TRANSACTION_TYPE = stringPreferencesKey("default_transaction_type")
+        val HIDE_BALANCES = booleanPreferencesKey("hide_balances")
+        val SHOW_DECIMALS = booleanPreferencesKey("show_decimals")
+        val CONFIRM_BEFORE_DELETE = booleanPreferencesKey("confirm_before_delete")
+        val DAILY_REMINDER_ENABLED = booleanPreferencesKey("daily_reminder_enabled")
+        val DAILY_REMINDER_COUNT = intPreferencesKey("daily_reminder_count")
+        val DAILY_REMINDER_TIMES = stringPreferencesKey("daily_reminder_times")
     }
 
     val settingsFlow: Flow<AppSettings> = context.spendWiseDataStore.data.map { prefs ->
+        val reminderCount = (prefs[Keys.DAILY_REMINDER_COUNT] ?: 1).coerceIn(1, 4)
+        val parsedTimes = prefs[Keys.DAILY_REMINDER_TIMES]
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.matches(Regex("^\\d{2}:\\d{2}$")) }
+            ?.takeIf { it.isNotEmpty() }
+            ?: AppSettings.DEFAULT_REMINDER_TIMES
+
         AppSettings(
             themeMode = prefs[Keys.THEME_MODE]
                 ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM,
+            themePalette = prefs[Keys.THEME_PALETTE]
+                ?.let { runCatching { ThemePalette.valueOf(it) }.getOrNull() }
+                ?: ThemePalette.EMERALD,
+            textColorTheme = prefs[Keys.TEXT_COLOR_THEME]
+                ?.let { runCatching { TextColorTheme.valueOf(it) }.getOrNull() }
+                ?: TextColorTheme.DEFAULT,
             dateFormat = prefs[Keys.DATE_FORMAT]
                 ?.let { runCatching { DateFormatOption.valueOf(it) }.getOrNull() }
                 ?: DateFormatOption.DD_MM_YYYY,
@@ -42,7 +75,25 @@ class SettingsDataStore(private val context: Context) {
                 ?.let { runCatching { FirstDayOfWeekOption.valueOf(it) }.getOrNull() }
                 ?: FirstDayOfWeekOption.MONDAY,
             biometricLockEnabled = prefs[Keys.BIOMETRIC_LOCK] ?: false,
-            lastBackupTimestampMillis = prefs[Keys.LAST_BACKUP_MILLIS]
+            lastBackupTimestampMillis = prefs[Keys.LAST_BACKUP_MILLIS],
+            lowBalanceThresholdPaise = prefs[Keys.LOW_BALANCE_THRESHOLD_PAISE]
+                ?: AppSettings.DEFAULT_LOW_BALANCE_THRESHOLD_PAISE,
+            budgetWarningPercent = (prefs[Keys.BUDGET_WARNING_PERCENT]
+                ?: AppSettings.DEFAULT_BUDGET_WARNING_PERCENT).coerceIn(50, 95),
+            warnOnInsufficientBalance = prefs[Keys.WARN_INSUFFICIENT_BALANCE] ?: true,
+            blockInsufficientBalance = prefs[Keys.BLOCK_INSUFFICIENT_BALANCE] ?: false,
+            defaultPaymentMethod = prefs[Keys.DEFAULT_PAYMENT_METHOD]
+                ?.let { runCatching { PaymentMethod.valueOf(it) }.getOrNull() }
+                ?: PaymentMethod.UPI,
+            defaultTransactionType = prefs[Keys.DEFAULT_TRANSACTION_TYPE]
+                ?.let { runCatching { TransactionType.valueOf(it) }.getOrNull() }
+                ?: TransactionType.EXPENSE,
+            hideBalances = prefs[Keys.HIDE_BALANCES] ?: false,
+            showDecimals = prefs[Keys.SHOW_DECIMALS] ?: true,
+            confirmBeforeDelete = prefs[Keys.CONFIRM_BEFORE_DELETE] ?: true,
+            dailyReminderEnabled = prefs[Keys.DAILY_REMINDER_ENABLED] ?: false,
+            dailyReminderCount = reminderCount,
+            dailyReminderTimes = parsedTimes
         )
     }
 
@@ -50,6 +101,14 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.spendWiseDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setThemePalette(palette: ThemePalette) {
+        context.spendWiseDataStore.edit { it[Keys.THEME_PALETTE] = palette.name }
+    }
+
+    suspend fun setTextColorTheme(theme: TextColorTheme) {
+        context.spendWiseDataStore.edit { it[Keys.TEXT_COLOR_THEME] = theme.name }
     }
 
     suspend fun setDateFormat(format: DateFormatOption) {
@@ -68,15 +127,83 @@ class SettingsDataStore(private val context: Context) {
         context.spendWiseDataStore.edit { it[Keys.LAST_BACKUP_MILLIS] = millis }
     }
 
+    suspend fun setLowBalanceThresholdPaise(paise: Long) {
+        context.spendWiseDataStore.edit { it[Keys.LOW_BALANCE_THRESHOLD_PAISE] = paise.coerceAtLeast(0L) }
+    }
+
+    suspend fun setBudgetWarningPercent(percent: Int) {
+        context.spendWiseDataStore.edit { it[Keys.BUDGET_WARNING_PERCENT] = percent.coerceIn(50, 95) }
+    }
+
+    suspend fun setWarnOnInsufficientBalance(enabled: Boolean) {
+        context.spendWiseDataStore.edit { it[Keys.WARN_INSUFFICIENT_BALANCE] = enabled }
+    }
+
+    suspend fun setBlockInsufficientBalance(enabled: Boolean) {
+        context.spendWiseDataStore.edit { it[Keys.BLOCK_INSUFFICIENT_BALANCE] = enabled }
+    }
+
+    suspend fun setDefaultPaymentMethod(method: PaymentMethod) {
+        context.spendWiseDataStore.edit { it[Keys.DEFAULT_PAYMENT_METHOD] = method.name }
+    }
+
+    suspend fun setDefaultTransactionType(type: TransactionType) {
+        context.spendWiseDataStore.edit { it[Keys.DEFAULT_TRANSACTION_TYPE] = type.name }
+    }
+
+    suspend fun setHideBalances(hidden: Boolean) {
+        context.spendWiseDataStore.edit { it[Keys.HIDE_BALANCES] = hidden }
+    }
+
+    suspend fun setShowDecimals(show: Boolean) {
+        context.spendWiseDataStore.edit { it[Keys.SHOW_DECIMALS] = show }
+    }
+
+    suspend fun setConfirmBeforeDelete(enabled: Boolean) {
+        context.spendWiseDataStore.edit { it[Keys.CONFIRM_BEFORE_DELETE] = enabled }
+    }
+
+    suspend fun setDailyReminderConfig(enabled: Boolean, count: Int, times: List<String>) {
+        val safeCount = count.coerceIn(1, 4)
+        val cleanTimes = times.filter { it.matches(Regex("^\\d{2}:\\d{2}$")) }.take(safeCount)
+        context.spendWiseDataStore.edit { prefs ->
+            prefs[Keys.DAILY_REMINDER_ENABLED] = enabled
+            prefs[Keys.DAILY_REMINDER_COUNT] = safeCount
+            prefs[Keys.DAILY_REMINDER_TIMES] = cleanTimes.joinToString(",")
+        }
+    }
+
     suspend fun applyRestoredSettings(settings: AppSettings) {
         context.spendWiseDataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = settings.themeMode.name
+            prefs[Keys.THEME_PALETTE] = settings.themePalette.name
+            prefs[Keys.TEXT_COLOR_THEME] = settings.textColorTheme.name
             prefs[Keys.DATE_FORMAT] = settings.dateFormat.name
             prefs[Keys.FIRST_DAY_OF_WEEK] = settings.firstDayOfWeek.name
-            // Preserve current device's biometric setting for safety if device doesn't have lock enrolled,
-            // or apply only non-lock preferences plus last backup timestamp.
+            prefs[Keys.LOW_BALANCE_THRESHOLD_PAISE] = settings.lowBalanceThresholdPaise
+            prefs[Keys.BUDGET_WARNING_PERCENT] = settings.budgetWarningPercent
+            prefs[Keys.WARN_INSUFFICIENT_BALANCE] = settings.warnOnInsufficientBalance
+            prefs[Keys.BLOCK_INSUFFICIENT_BALANCE] = settings.blockInsufficientBalance
+            prefs[Keys.DEFAULT_PAYMENT_METHOD] = settings.defaultPaymentMethod.name
+            prefs[Keys.DEFAULT_TRANSACTION_TYPE] = settings.defaultTransactionType.name
+            prefs[Keys.HIDE_BALANCES] = settings.hideBalances
+            prefs[Keys.SHOW_DECIMALS] = settings.showDecimals
+            prefs[Keys.CONFIRM_BEFORE_DELETE] = settings.confirmBeforeDelete
+            prefs[Keys.DAILY_REMINDER_ENABLED] = settings.dailyReminderEnabled
+            prefs[Keys.DAILY_REMINDER_COUNT] = settings.dailyReminderCount.coerceIn(1, 4)
+            prefs[Keys.DAILY_REMINDER_TIMES] = settings.dailyReminderTimes.joinToString(",")
             if (settings.lastBackupTimestampMillis != null) {
                 prefs[Keys.LAST_BACKUP_MILLIS] = settings.lastBackupTimestampMillis
+            }
+        }
+    }
+
+    suspend fun resetPreferencesPreserveBackupTimestamp() {
+        context.spendWiseDataStore.edit { prefs ->
+            val lastBackup = prefs[Keys.LAST_BACKUP_MILLIS]
+            prefs.clear()
+            if (lastBackup != null) {
+                prefs[Keys.LAST_BACKUP_MILLIS] = lastBackup
             }
         }
     }

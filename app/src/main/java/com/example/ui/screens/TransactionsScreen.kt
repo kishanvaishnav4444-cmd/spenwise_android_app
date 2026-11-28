@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,7 +31,9 @@ import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -62,14 +66,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.export.PdfBillData
+import com.example.data.export.PdfBillExporter
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.domain.model.DateFormatOption
@@ -79,14 +87,19 @@ import com.example.domain.model.TransactionSortOption
 import com.example.domain.model.TransactionType
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
+import com.example.domain.util.ValidationUtils
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.TransactionRowItem
 import com.example.ui.theme.SpendWiseTextStyles
 import com.example.ui.theme.SpendWiseThemeExtras
 import com.example.ui.viewmodel.TransactionsUiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,10 +112,56 @@ fun TransactionsScreen(
     onTransactionClick: (Long) -> Unit,
     onSwipeDelete: (TransactionEntity) -> Unit,
     onAddTransactionClick: () -> Unit,
+    onExportFilteredCsv: suspend () -> Pair<String, Int>,
+    onBuildFilteredPdfBill: suspend () -> PdfBillData,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showFilterSheet by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var showExportMenu by remember { mutableStateOf(false) }
+
+    val csvExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                val (csv, count) = onExportFilteredCsv()
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { os ->
+                        os.write(csv.toByteArray(Charsets.UTF_8))
+                    } ?: error("Unable to open destination file")
+                }
+                onShowMessage("Exported $count transaction${if (count == 1) "" else "s"} to CSV")
+            } catch (e: Exception) {
+                onShowMessage("CSV export failed: ${e.message ?: "unknown error"}")
+            }
+        }
+    }
+
+    val pdfExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                val billData = onBuildFilteredPdfBill()
+                val accent = state.settings.themePalette.previewPrimaryArgb.toInt()
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { os ->
+                        PdfBillExporter.writeBillPdf(os, billData, accentColorArgb = accent)
+                    } ?: error("Unable to open destination file")
+                }
+                val count = billData.rows.size
+                onShowMessage("Saved PDF bill (${count} item${if (count == 1) "" else "s"})")
+            } catch (e: Exception) {
+                onShowMessage("PDF export failed: ${e.message ?: "unknown error"}")
+            }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -124,6 +183,53 @@ fun TransactionsScreen(
             )
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    IconButton(
+                        onClick = {
+                            if (state.filteredCount == 0) {
+                                onShowMessage("No transactions to export")
+                            } else {
+                                showExportMenu = true
+                            }
+                        },
+                        modifier = Modifier.testTag("transactions_export_menu_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FileDownload,
+                            contentDescription = "Export filtered transactions"
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showExportMenu,
+                        onDismissRequest = { showExportMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Export as PDF Bill") },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.ReceiptLong, contentDescription = null)
+                            },
+                            onClick = {
+                                showExportMenu = false
+                                val stamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+                                pdfExportLauncher.launch("spendwise_bill_$stamp.pdf")
+                            },
+                            modifier = Modifier.testTag("transactions_export_pdf_item")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Export as CSV") },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.FileDownload, contentDescription = null)
+                            },
+                            onClick = {
+                                showExportMenu = false
+                                val stamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+                                csvExportLauncher.launch("spendwise_transactions_$stamp.csv")
+                            },
+                            modifier = Modifier.testTag("transactions_export_csv_button")
+                        )
+                    }
+                }
+
                 Box {
                     IconButton(
                         onClick = { showSortMenu = true },
@@ -705,6 +811,17 @@ private fun FilterTransactionsSheet(
             }
 
             // Min / Max Amount
+            val parsedMinP = minAmountText.takeIf { it.isNotBlank() }?.let { MoneyFormatter.parseRupeeInputToPaise(it) }
+            val parsedMaxP = maxAmountText.takeIf { it.isNotBlank() }?.let { MoneyFormatter.parseRupeeInputToPaise(it) }
+            val minInvalid = minAmountText.isNotBlank() && parsedMinP == null
+            val maxInvalid = maxAmountText.isNotBlank() && parsedMaxP == null
+            val amountRangeError = when {
+                minInvalid -> "Enter a valid minimum rupee amount"
+                maxInvalid -> "Enter a valid maximum rupee amount"
+                else -> ValidationUtils.validateAmountRange(parsedMinP, parsedMaxP)
+            }
+            val dateRangeError = ValidationUtils.validateDateRange(startDate, endDate)
+
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Amount Range (₹)", style = MaterialTheme.typography.labelLarge)
                 Row(
@@ -716,6 +833,7 @@ private fun FilterTransactionsSheet(
                         onValueChange = { minAmountText = it },
                         label = { Text("Min ₹") },
                         singleLine = true,
+                        isError = minInvalid || amountRangeError != null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp)
@@ -725,17 +843,23 @@ private fun FilterTransactionsSheet(
                         onValueChange = { maxAmountText = it },
                         label = { Text("Max ₹") },
                         singleLine = true,
+                        isError = maxInvalid || amountRangeError != null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp)
                     )
                 }
+                if (amountRangeError != null) {
+                    Text(amountRangeError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                if (dateRangeError != null) {
+                    Text(dateRangeError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
 
             Button(
+                enabled = amountRangeError == null && dateRangeError == null,
                 onClick = {
-                    val minP = minAmountText.takeIf { it.isNotBlank() }?.let { MoneyFormatter.parseRupeeInputToPaise(it) }
-                    val maxP = maxAmountText.takeIf { it.isNotBlank() }?.let { MoneyFormatter.parseRupeeInputToPaise(it) }
                     onApply(
                         initialFilter.copy(
                             type = type,
@@ -745,8 +869,8 @@ private fun FilterTransactionsSheet(
                             endDateExclusiveMillis = endDate?.let { DateUtils.endOfDayExclusiveMillis(it) },
                             selectedMonth = selectedMonth,
                             selectedYear = selectedYear,
-                            minAmountPaise = minP,
-                            maxAmountPaise = maxP
+                            minAmountPaise = parsedMinP,
+                            maxAmountPaise = parsedMaxP
                         )
                     )
                 },

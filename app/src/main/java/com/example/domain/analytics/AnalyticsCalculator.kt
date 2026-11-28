@@ -3,6 +3,8 @@ package com.example.domain.analytics
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.TransactionEntity
+import com.example.domain.model.BalanceHealth
+import com.example.domain.model.BalanceStatus
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
 import com.example.domain.model.PeriodType
@@ -28,7 +30,7 @@ data class PeriodComparison(
     val currentExpensePaise: Long,
     val previousExpensePaise: Long,
     val deltaPaise: Long, // positive means spent MORE than previous
-    val percentageChange: Double? // null when previous == 0 and current == 0, or 100.0 if previous == 0 and current > 0
+    val percentageChange: Double? // null when previous == 0 and current > 0
 )
 
 data class CategorySpendSummary(
@@ -58,8 +60,8 @@ data class HighestDaySummary(
 )
 
 enum class BudgetAlertState {
-    NORMAL,   // < 80%
-    WARNING,  // 80% <= pct <= 100%
+    NORMAL,   // < warningThresholdPercent
+    WARNING,  // >= warningThresholdPercent && <= 100%
     EXCEEDED  // > 100%
 }
 
@@ -126,7 +128,7 @@ object AnalyticsCalculator {
         val delta = currentExpensePaise - previousExpensePaise
         val pct = when {
             previousExpensePaise == 0L && currentExpensePaise == 0L -> 0.0
-            previousExpensePaise == 0L -> null // No baseline in previous period
+            previousExpensePaise == 0L -> null
             else -> (delta.toDouble() / previousExpensePaise.toDouble()) * 100.0
         }
         return PeriodComparison(
@@ -162,10 +164,40 @@ object AnalyticsCalculator {
             .sortedByDescending { it.totalPaise }
     }
 
+    fun calculateBalanceHealth(
+        allTransactions: List<TransactionEntity>,
+        lowBalanceThresholdPaise: Long
+    ): BalanceHealth {
+        if (allTransactions.isEmpty()) {
+            return BalanceHealth(
+                totalIncomePaise = 0L,
+                totalExpensePaise = 0L,
+                availableBalancePaise = 0L,
+                lowBalanceThresholdPaise = lowBalanceThresholdPaise,
+                status = BalanceStatus.NO_DATA
+            )
+        }
+        val totals = calculateTotals(allTransactions)
+        val available = totals.savingsPaise
+        val status = when {
+            available <= 0L -> BalanceStatus.INSUFFICIENT
+            lowBalanceThresholdPaise > 0L && available <= lowBalanceThresholdPaise -> BalanceStatus.LOW
+            else -> BalanceStatus.HEALTHY
+        }
+        return BalanceHealth(
+            totalIncomePaise = totals.incomePaise,
+            totalExpensePaise = totals.expensePaise,
+            availableBalancePaise = available,
+            lowBalanceThresholdPaise = lowBalanceThresholdPaise,
+            status = status
+        )
+    }
+
     fun calculateBudgetProgress(
         budget: BudgetEntity,
         category: CategoryEntity?,
-        monthTransactions: List<TransactionEntity>
+        monthTransactions: List<TransactionEntity>,
+        warningThresholdPercent: Int = 80
     ): BudgetProgress {
         val spent = monthTransactions
             .asSequence()
@@ -184,7 +216,7 @@ object AnalyticsCalculator {
         }
         val state = when {
             spent > budget.limitPaise -> BudgetAlertState.EXCEEDED
-            pct >= 80.0 -> BudgetAlertState.WARNING
+            pct >= warningThresholdPercent.toDouble() -> BudgetAlertState.WARNING
             else -> BudgetAlertState.NORMAL
         }
         return BudgetProgress(
@@ -205,9 +237,18 @@ object AnalyticsCalculator {
         firstDayOfWeek: FirstDayOfWeekOption = FirstDayOfWeekOption.MONDAY,
         dateFormat: DateFormatOption = DateFormatOption.DD_MM_YYYY,
         zoneId: ZoneId = ZoneId.systemDefault(),
-        today: LocalDate = LocalDate.now(zoneId)
+        today: LocalDate = LocalDate.now(zoneId),
+        customStartDate: LocalDate? = null,
+        customEndDate: LocalDate? = null
     ): AnalyticsSnapshot {
-        val currentRange = DateUtils.getPeriodRange(periodType, anchorDate, firstDayOfWeek, zoneId)
+        val currentRange = DateUtils.getPeriodRange(
+            type = periodType,
+            anchorDate = anchorDate,
+            firstDayOfWeek = firstDayOfWeek,
+            zoneId = zoneId,
+            customStartDate = customStartDate,
+            customEndDate = customEndDate
+        )
         val prevRange = DateUtils.getPreviousPeriodRange(currentRange, firstDayOfWeek, zoneId)
 
         val currentTxs = allTransactions.filter {
@@ -260,7 +301,7 @@ object AnalyticsCalculator {
                 if (totals.expensePaise > 0L) totals.expensePaise / elapsedMonths else 0L
             }
             PeriodType.MONTH -> totals.expensePaise
-            PeriodType.WEEK -> (avgDaily * 30L)
+            PeriodType.WEEK, PeriodType.CUSTOM -> (avgDaily * 30L)
         }
 
         return AnalyticsSnapshot(
@@ -322,6 +363,40 @@ object AnalyticsCalculator {
                     )
                 }
             }
+            PeriodType.CUSTOM -> {
+                val spanDays = ChronoUnit.DAYS.between(range.startDate, range.endDateInclusive) + 1L
+                if (spanDays <= 35L) {
+                    (0L until spanDays).map { offset ->
+                        val d = range.startDate.plusDays(offset)
+                        BarChartPoint(
+                            label = if (spanDays <= 10L) "${d.dayOfMonth} ${DateUtils.formatShortMonth(d.monthValue)}" else d.dayOfMonth.toString(),
+                            fullLabel = DateUtils.formatLocalDate(d, dateFormat),
+                            amountPaise = expenseByDay[d] ?: 0L,
+                            date = d
+                        )
+                    }
+                } else {
+                    val months = buildList {
+                        var cursor = YearMonth.from(range.startDate)
+                        val endYm = YearMonth.from(range.endDateInclusive)
+                        while (!cursor.isAfter(endYm)) {
+                            add(cursor)
+                            cursor = cursor.plusMonths(1)
+                        }
+                    }
+                    months.map { ym ->
+                        val sum = expenseByDay.entries
+                            .filter { YearMonth.from(it.key) == ym }
+                            .sumOf { it.value }
+                        BarChartPoint(
+                            label = DateUtils.formatShortMonth(ym.monthValue),
+                            fullLabel = DateUtils.formatMonthYear(ym),
+                            amountPaise = sum,
+                            date = ym.atDay(1)
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -371,6 +446,43 @@ object AnalyticsCalculator {
                         incomePaise = inc,
                         expensePaise = exp
                     )
+                }
+            }
+            PeriodType.CUSTOM -> {
+                val spanDays = ChronoUnit.DAYS.between(range.startDate, range.endDateInclusive) + 1L
+                if (spanDays <= 35L) {
+                    (0L until spanDays).map { offset ->
+                        val d = range.startDate.plusDays(offset)
+                        IncomeExpensePoint(
+                            label = d.dayOfMonth.toString(),
+                            fullLabel = DateUtils.formatLocalDate(d, dateFormat),
+                            incomePaise = incomeByDay[d] ?: 0L,
+                            expensePaise = expenseByDay[d] ?: 0L
+                        )
+                    }
+                } else {
+                    val months = buildList {
+                        var cursor = YearMonth.from(range.startDate)
+                        val endYm = YearMonth.from(range.endDateInclusive)
+                        while (!cursor.isAfter(endYm)) {
+                            add(cursor)
+                            cursor = cursor.plusMonths(1)
+                        }
+                    }
+                    months.map { ym ->
+                        val inc = incomeByDay.entries
+                            .filter { YearMonth.from(it.key) == ym }
+                            .sumOf { it.value }
+                        val exp = expenseByDay.entries
+                            .filter { YearMonth.from(it.key) == ym }
+                            .sumOf { it.value }
+                        IncomeExpensePoint(
+                            label = DateUtils.formatShortMonth(ym.monthValue),
+                            fullLabel = DateUtils.formatMonthYear(ym),
+                            incomePaise = inc,
+                            expensePaise = exp
+                        )
+                    }
                 }
             }
         }

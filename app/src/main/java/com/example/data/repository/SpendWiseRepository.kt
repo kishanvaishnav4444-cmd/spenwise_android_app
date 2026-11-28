@@ -3,6 +3,8 @@ package com.example.data.repository
 import androidx.room.withTransaction
 import com.example.data.export.BackupManager
 import com.example.data.export.CsvExporter
+import com.example.data.export.PdfBillData
+import com.example.data.export.PdfBillExporter
 import com.example.data.export.ValidatedBackupData
 import com.example.data.local.DefaultCategories
 import com.example.data.local.SpendWiseDatabase
@@ -13,7 +15,11 @@ import com.example.data.preferences.SettingsDataStore
 import com.example.domain.model.AppSettings
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
+import com.example.domain.model.PaymentMethod
+import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
+import com.example.domain.model.ThemePalette
+import com.example.domain.model.TransactionType
 import kotlinx.coroutines.flow.Flow
 import java.time.YearMonth
 import java.time.ZoneId
@@ -21,7 +27,8 @@ import java.time.ZoneId
 class SpendWiseRepository(
     private val database: SpendWiseDatabase,
     private val settingsDataStore: SettingsDataStore,
-    private val onLedgerDataChanged: () -> Unit = {}
+    private val onLedgerDataChanged: () -> Unit = {},
+    private val onRemindersChanged: (AppSettings) -> Unit = {}
 ) {
     private val categoryDao = database.categoryDao()
     private val transactionDao = database.transactionDao()
@@ -71,8 +78,10 @@ class SpendWiseRepository(
     suspend fun insertCategory(category: CategoryEntity): Long =
         categoryDao.insert(category)
 
-    suspend fun updateCategory(category: CategoryEntity) =
+    suspend fun updateCategory(category: CategoryEntity) {
         categoryDao.update(category)
+        onLedgerDataChanged()
+    }
 
     suspend fun deleteUnusedCategory(categoryId: Long): Boolean {
         val inUse = categoryDao.countTransactionsUsingCategory(categoryId)
@@ -81,6 +90,7 @@ class SpendWiseRepository(
             budgetDao.deleteForCategory(categoryId)
             categoryDao.deleteById(categoryId)
         }
+        onLedgerDataChanged()
         return true
     }
 
@@ -95,6 +105,7 @@ class SpendWiseRepository(
             budgetDao.deleteForCategory(sourceCategoryId)
             categoryDao.deleteById(sourceCategoryId)
         }
+        onLedgerDataChanged()
     }
 
     // Budgets
@@ -120,10 +131,6 @@ class SpendWiseRepository(
         onLedgerDataChanged()
     }
 
-    /**
-     * Copies budgets from the immediately preceding month into [targetYear]/[targetMonth].
-     * Returns number of budgets copied.
-     */
     suspend fun copyPreviousMonthBudgets(targetYear: Int, targetMonth: Int): Int {
         val prevYm = YearMonth.of(targetYear, targetMonth).minusMonths(1)
         val prevBudgets = budgetDao.getForMonthSnapshot(prevYm.year, prevYm.monthValue)
@@ -151,26 +158,130 @@ class SpendWiseRepository(
 
     // Settings
     suspend fun setThemeMode(mode: ThemeMode) = settingsDataStore.setThemeMode(mode)
+    suspend fun setThemePalette(palette: ThemePalette) = settingsDataStore.setThemePalette(palette)
+    suspend fun setTextColorTheme(theme: TextColorTheme) = settingsDataStore.setTextColorTheme(theme)
     suspend fun setDateFormat(format: DateFormatOption) = settingsDataStore.setDateFormat(format)
     suspend fun setFirstDayOfWeek(option: FirstDayOfWeekOption) = settingsDataStore.setFirstDayOfWeek(option)
     suspend fun setBiometricLockEnabled(enabled: Boolean) = settingsDataStore.setBiometricLockEnabled(enabled)
+    suspend fun setLowBalanceThresholdPaise(paise: Long) = settingsDataStore.setLowBalanceThresholdPaise(paise)
+    suspend fun setBudgetWarningPercent(percent: Int) {
+        settingsDataStore.setBudgetWarningPercent(percent)
+        onLedgerDataChanged()
+    }
+    suspend fun setWarnOnInsufficientBalance(enabled: Boolean) = settingsDataStore.setWarnOnInsufficientBalance(enabled)
+    suspend fun setBlockInsufficientBalance(enabled: Boolean) = settingsDataStore.setBlockInsufficientBalance(enabled)
+    suspend fun setDefaultPaymentMethod(method: PaymentMethod) = settingsDataStore.setDefaultPaymentMethod(method)
+    suspend fun setDefaultTransactionType(type: TransactionType) = settingsDataStore.setDefaultTransactionType(type)
+    suspend fun setHideBalances(hidden: Boolean) = settingsDataStore.setHideBalances(hidden)
+    suspend fun setShowDecimals(show: Boolean) = settingsDataStore.setShowDecimals(show)
+    suspend fun setConfirmBeforeDelete(enabled: Boolean) = settingsDataStore.setConfirmBeforeDelete(enabled)
+
+    suspend fun setDailyReminderConfig(enabled: Boolean, count: Int, times: List<String>) {
+        settingsDataStore.setDailyReminderConfig(enabled, count, times)
+        onRemindersChanged(settingsDataStore.getSnapshot())
+    }
+
+    suspend fun resetSettingsToDefaults() {
+        settingsDataStore.resetPreferencesPreserveBackupTimestamp()
+        onRemindersChanged(settingsDataStore.getSnapshot())
+        onLedgerDataChanged()
+    }
 
     // CSV Export
     suspend fun exportTransactionsCsv(
         startMillis: Long,
         endExclusiveMillis: Long,
+        typeFilter: TransactionType? = null,
+        includeSummaryRow: Boolean = true,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): Pair<String, Int> {
         val settings = settingsDataStore.getSnapshot()
         val categoriesById = categoryDao.getAllSnapshot().associateBy { it.id }
         val txs = transactionDao.getInRangeSnapshot(startMillis, endExclusiveMillis)
+            .let { list -> if (typeFilter != null) list.filter { it.type == typeFilter } else list }
         val csv = CsvExporter.generateCsv(
             transactions = txs,
             categoriesById = categoriesById,
             dateFormat = settings.dateFormat,
-            zoneId = zoneId
+            zoneId = zoneId,
+            includeSummaryRow = includeSummaryRow
         )
         return csv to txs.size
+    }
+
+    suspend fun exportFilteredTransactionsCsv(
+        filteredTransactions: List<TransactionEntity>,
+        includeSummaryRow: Boolean = true,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Pair<String, Int> {
+        val settings = settingsDataStore.getSnapshot()
+        val categoriesById = categoryDao.getAllSnapshot().associateBy { it.id }
+        val csv = CsvExporter.generateCsv(
+            transactions = filteredTransactions,
+            categoriesById = categoriesById,
+            dateFormat = settings.dateFormat,
+            zoneId = zoneId,
+            includeSummaryRow = includeSummaryRow
+        )
+        return csv to filteredTransactions.size
+    }
+
+    // PDF Bill Export
+    suspend fun buildPdfBillForRange(
+        startMillis: Long,
+        endExclusiveMillis: Long,
+        periodLabel: String,
+        typeFilter: TransactionType? = null,
+        includeCategorySummary: Boolean = true,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): PdfBillData {
+        val settings = settingsDataStore.getSnapshot()
+        val categoriesById = categoryDao.getAllSnapshot().associateBy { it.id }
+        val txs = transactionDao.getInRangeSnapshot(startMillis, endExclusiveMillis)
+            .let { list -> if (typeFilter != null) list.filter { it.type == typeFilter } else list }
+        val billTitle = when (typeFilter) {
+            TransactionType.EXPENSE -> "Expense Bill & Summary"
+            TransactionType.INCOME -> "Income Statement"
+            null -> "Personal Finance Bill & Statement"
+        }
+        return PdfBillExporter.buildBillData(
+            transactions = txs,
+            categoriesById = categoriesById,
+            periodLabel = periodLabel,
+            title = billTitle,
+            dateFormat = settings.dateFormat,
+            includeCategorySummary = includeCategorySummary,
+            zoneId = zoneId
+        )
+    }
+
+    suspend fun buildPdfBillForTransactions(
+        transactions: List<TransactionEntity>,
+        periodLabel: String,
+        title: String = "Personal Finance Bill & Statement",
+        includeCategorySummary: Boolean = true,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): PdfBillData {
+        val settings = settingsDataStore.getSnapshot()
+        val categoriesById = categoryDao.getAllSnapshot().associateBy { it.id }
+        return PdfBillExporter.buildBillData(
+            transactions = transactions,
+            categoriesById = categoriesById,
+            periodLabel = periodLabel,
+            title = title,
+            dateFormat = settings.dateFormat,
+            includeCategorySummary = includeCategorySummary,
+            zoneId = zoneId
+        )
+    }
+
+    suspend fun countTransactionsInRange(
+        startMillis: Long,
+        endExclusiveMillis: Long,
+        typeFilter: TransactionType? = null
+    ): Int {
+        val txs = transactionDao.getInRangeSnapshot(startMillis, endExclusiveMillis)
+        return if (typeFilter != null) txs.count { it.type == typeFilter } else txs.size
     }
 
     // Full JSON Backup & Restore
@@ -201,6 +312,7 @@ class SpendWiseRepository(
             budgetDao.insertAll(validated.budgets)
         }
         settingsDataStore.applyRestoredSettings(validated.settings)
+        onRemindersChanged(validated.settings)
         onLedgerDataChanged()
     }
 
@@ -212,6 +324,7 @@ class SpendWiseRepository(
             categoryDao.insertAll(DefaultCategories.list())
         }
         settingsDataStore.resetAll()
+        onRemindersChanged(AppSettings())
         onLedgerDataChanged()
     }
 }

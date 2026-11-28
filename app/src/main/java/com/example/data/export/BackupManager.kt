@@ -7,7 +7,9 @@ import com.example.domain.model.AppSettings
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
 import com.example.domain.model.PaymentMethod
+import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
+import com.example.domain.model.ThemePalette
 import com.example.domain.model.TransactionType
 import com.example.domain.util.MoneyFormatter
 import com.example.domain.util.ValidationUtils
@@ -20,7 +22,21 @@ data class BackupSettingsDto(
     val themeMode: String,
     val dateFormat: String,
     val firstDayOfWeek: String,
-    val biometricLockEnabled: Boolean = false
+    val biometricLockEnabled: Boolean = false,
+    val lowBalanceThresholdPaise: Long = AppSettings.DEFAULT_LOW_BALANCE_THRESHOLD_PAISE,
+    val budgetWarningPercent: Int = AppSettings.DEFAULT_BUDGET_WARNING_PERCENT,
+    val warnOnInsufficientBalance: Boolean = true,
+    val blockInsufficientBalance: Boolean = false,
+    val defaultPaymentMethod: String = PaymentMethod.UPI.name,
+    val defaultTransactionType: String = TransactionType.EXPENSE.name,
+    val hideBalances: Boolean = false,
+    val showDecimals: Boolean = true,
+    val confirmBeforeDelete: Boolean = true,
+    val themePalette: String = ThemePalette.EMERALD.name,
+    val textColorTheme: String = TextColorTheme.DEFAULT.name,
+    val dailyReminderEnabled: Boolean = false,
+    val dailyReminderCount: Int = 1,
+    val dailyReminderTimes: List<String> = AppSettings.DEFAULT_REMINDER_TIMES
 )
 
 @JsonClass(generateAdapter = true)
@@ -109,7 +125,21 @@ object BackupManager {
                 themeMode = settings.themeMode.name,
                 dateFormat = settings.dateFormat.name,
                 firstDayOfWeek = settings.firstDayOfWeek.name,
-                biometricLockEnabled = settings.biometricLockEnabled
+                biometricLockEnabled = settings.biometricLockEnabled,
+                lowBalanceThresholdPaise = settings.lowBalanceThresholdPaise,
+                budgetWarningPercent = settings.budgetWarningPercent,
+                warnOnInsufficientBalance = settings.warnOnInsufficientBalance,
+                blockInsufficientBalance = settings.blockInsufficientBalance,
+                defaultPaymentMethod = settings.defaultPaymentMethod.name,
+                defaultTransactionType = settings.defaultTransactionType.name,
+                hideBalances = settings.hideBalances,
+                showDecimals = settings.showDecimals,
+                confirmBeforeDelete = settings.confirmBeforeDelete,
+                themePalette = settings.themePalette.name,
+                textColorTheme = settings.textColorTheme.name,
+                dailyReminderEnabled = settings.dailyReminderEnabled,
+                dailyReminderCount = settings.dailyReminderCount,
+                dailyReminderTimes = settings.dailyReminderTimes
             ),
             categories = categories.map {
                 BackupCategoryDto(
@@ -270,15 +300,42 @@ object BackupManager {
             )
         }
 
+        val defaultMethod = runCatching { PaymentMethod.valueOf(payload.settings.defaultPaymentMethod) }
+            .getOrDefault(PaymentMethod.UPI)
+        val defaultType = runCatching { TransactionType.valueOf(payload.settings.defaultTransactionType) }
+            .getOrDefault(TransactionType.EXPENSE)
+        val palette = runCatching { ThemePalette.valueOf(payload.settings.themePalette) }
+            .getOrDefault(ThemePalette.EMERALD)
+        val textTheme = runCatching { TextColorTheme.valueOf(payload.settings.textColorTheme) }
+            .getOrDefault(TextColorTheme.DEFAULT)
+        val safeTimes = payload.settings.dailyReminderTimes
+            .filter { it.matches(Regex("^\\d{2}:\\d{2}$")) }
+            .takeIf { it.isNotEmpty() }
+            ?: AppSettings.DEFAULT_REMINDER_TIMES
+
         return BackupParseResult.Valid(
             ValidatedBackupData(
                 exportedAtMillis = payload.exportedAtMillis,
                 settings = AppSettings(
                     themeMode = themeMode,
+                    themePalette = palette,
+                    textColorTheme = textTheme,
                     dateFormat = dateFormat,
                     firstDayOfWeek = firstDayOfWeek,
                     biometricLockEnabled = payload.settings.biometricLockEnabled,
-                    lastBackupTimestampMillis = payload.exportedAtMillis
+                    lastBackupTimestampMillis = payload.exportedAtMillis,
+                    lowBalanceThresholdPaise = payload.settings.lowBalanceThresholdPaise.coerceIn(0L, MoneyFormatter.MAX_AMOUNT_PAISE),
+                    budgetWarningPercent = payload.settings.budgetWarningPercent.coerceIn(50, 95),
+                    warnOnInsufficientBalance = payload.settings.warnOnInsufficientBalance,
+                    blockInsufficientBalance = payload.settings.blockInsufficientBalance,
+                    defaultPaymentMethod = defaultMethod,
+                    defaultTransactionType = defaultType,
+                    hideBalances = payload.settings.hideBalances,
+                    showDecimals = payload.settings.showDecimals,
+                    confirmBeforeDelete = payload.settings.confirmBeforeDelete,
+                    dailyReminderEnabled = payload.settings.dailyReminderEnabled,
+                    dailyReminderCount = payload.settings.dailyReminderCount.coerceIn(1, 4),
+                    dailyReminderTimes = safeTimes
                 ),
                 categories = categories,
                 transactions = transactions,

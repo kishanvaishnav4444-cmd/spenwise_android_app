@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.export.BackupManager
 import com.example.data.export.BackupParseResult
+import com.example.data.export.PdfBillData
 import com.example.data.export.ValidatedBackupData
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.CategoryEntity
@@ -12,13 +13,19 @@ import com.example.data.local.entity.TransactionEntity
 import com.example.data.repository.SpendWiseRepository
 import com.example.domain.analytics.AnalyticsCalculator
 import com.example.domain.analytics.AnalyticsSnapshot
+import com.example.domain.analytics.BudgetAlertState
 import com.example.domain.analytics.BudgetProgress
 import com.example.domain.analytics.TransactionDayGroup
 import com.example.domain.model.AppSettings
+import com.example.domain.model.BalanceHealth
+import com.example.domain.model.BalanceStatus
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
+import com.example.domain.model.PaymentMethod
 import com.example.domain.model.PeriodType
+import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
+import com.example.domain.model.ThemePalette
 import com.example.domain.model.TransactionFilter
 import com.example.domain.model.TransactionSortOption
 import com.example.domain.model.TransactionType
@@ -38,21 +45,42 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+
+enum class ToastTone {
+    SUCCESS,
+    INFO,
+    WARNING,
+    ERROR
+}
 
 sealed interface UiEvent {
     data class ShowSnackbar(
         val message: String,
         val actionLabel: String? = null,
-        val undoTransaction: TransactionEntity? = null
+        val undoTransaction: TransactionEntity? = null,
+        val tone: ToastTone = ToastTone.SUCCESS
     ) : UiEvent
 }
+
+private data class PeriodSelection(
+    val type: PeriodType = PeriodType.MONTH,
+    val anchorDate: LocalDate = LocalDate.now(),
+    val customStartDate: LocalDate = LocalDate.now().minusDays(29),
+    val customEndDate: LocalDate = LocalDate.now()
+)
 
 data class HomeUiState(
     val periodType: PeriodType = PeriodType.MONTH,
     val anchorDate: LocalDate = LocalDate.now(),
+    val customStartDate: LocalDate = LocalDate.now().minusDays(29),
+    val customEndDate: LocalDate = LocalDate.now(),
     val analytics: AnalyticsSnapshot? = null,
+    val balanceHealth: BalanceHealth = BalanceHealth(0L, 0L, 0L, AppSettings.DEFAULT_LOW_BALANCE_THRESHOLD_PAISE, BalanceStatus.NO_DATA),
     val todaySpendPaise: Long = 0L,
     val overallMonthlyBudget: BudgetProgress? = null,
+    val lowOrExceededBudgets: List<BudgetProgress> = emptyList(),
+    val periodTransactions: List<TransactionEntity> = emptyList(),
     val recentTransactions: List<TransactionEntity> = emptyList(),
     val categoriesById: Map<Long, CategoryEntity> = emptyMap(),
     val totalTransactionCount: Int = 0,
@@ -83,6 +111,8 @@ data class BudgetsUiState(
 data class AnalyticsUiState(
     val periodType: PeriodType = PeriodType.MONTH,
     val anchorDate: LocalDate = LocalDate.now(),
+    val customStartDate: LocalDate = LocalDate.now().minusDays(29),
+    val customEndDate: LocalDate = LocalDate.now(),
     val snapshot: AnalyticsSnapshot? = null,
     val settings: AppSettings = AppSettings()
 )
@@ -115,12 +145,8 @@ class SpendWiseViewModel(
     val budgets: StateFlow<List<BudgetEntity>> = repository.budgets
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val _homePeriodType = MutableStateFlow(PeriodType.MONTH)
-    private val _homeAnchorDate = MutableStateFlow(LocalDate.now())
-
-    private val _analyticsPeriodType = MutableStateFlow(PeriodType.MONTH)
-    private val _analyticsAnchorDate = MutableStateFlow(LocalDate.now())
-
+    private val _homePeriod = MutableStateFlow(PeriodSelection())
+    private val _analyticsPeriod = MutableStateFlow(PeriodSelection())
     private val _budgetMonth = MutableStateFlow(YearMonth.now())
 
     private val _transactionFilter = MutableStateFlow(TransactionFilter())
@@ -132,25 +158,45 @@ class SpendWiseViewModel(
         }
     }
 
+    val balanceHealth: StateFlow<BalanceHealth> = combine(
+        transactions,
+        settings
+    ) { allTxs, appSettings ->
+        AnalyticsCalculator.calculateBalanceHealth(
+            allTransactions = allTxs,
+            lowBalanceThresholdPaise = appSettings.lowBalanceThresholdPaise
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        BalanceHealth(0L, 0L, 0L, AppSettings.DEFAULT_LOW_BALANCE_THRESHOLD_PAISE, BalanceStatus.NO_DATA)
+    )
+
     val homeState: StateFlow<HomeUiState> = combine(
         transactions,
         categories,
         budgets,
         settings,
-        combine(_homePeriodType, _homeAnchorDate) { t, d -> t to d }
-    ) { allTxs, allCats, allBudgets, appSettings, (periodType, anchorDate) ->
+        _homePeriod
+    ) { allTxs, allCats, allBudgets, appSettings, period ->
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val catsById = allCats.associateBy { it.id }
         val analytics = AnalyticsCalculator.computeAnalytics(
             allTransactions = allTxs,
             categoriesById = catsById,
-            periodType = periodType,
-            anchorDate = anchorDate,
+            periodType = period.type,
+            anchorDate = period.anchorDate,
             firstDayOfWeek = appSettings.firstDayOfWeek,
             dateFormat = appSettings.dateFormat,
             zoneId = zone,
-            today = today
+            today = today,
+            customStartDate = period.customStartDate,
+            customEndDate = period.customEndDate
+        )
+        val health = AnalyticsCalculator.calculateBalanceHealth(
+            allTransactions = allTxs,
+            lowBalanceThresholdPaise = appSettings.lowBalanceThresholdPaise
         )
 
         val todayStart = DateUtils.startOfDayMillis(today, zone)
@@ -160,24 +206,47 @@ class SpendWiseViewModel(
             .filter { it.type == TransactionType.EXPENSE && it.timestampMillis >= todayStart && it.timestampMillis < todayEnd }
             .sumOf { it.amountPaise }
 
-        val budgetYm = YearMonth.from(anchorDate)
-        val monthRange = DateUtils.getPeriodRange(PeriodType.MONTH, budgetYm.atDay(1), appSettings.firstDayOfWeek, zone)
-        val monthTxs = allTxs.filter {
-            it.timestampMillis >= monthRange.startMillis && it.timestampMillis < monthRange.endExclusiveMillis
+        // Always evaluate current-month budgets for the home Budget Watch & Hero summary
+        val currentYm = YearMonth.from(today)
+        val currentMonthRange = DateUtils.getPeriodRange(PeriodType.MONTH, currentYm.atDay(1), appSettings.firstDayOfWeek, zone)
+        val currentMonthTxs = allTxs.filter {
+            it.timestampMillis >= currentMonthRange.startMillis && it.timestampMillis < currentMonthRange.endExclusiveMillis
         }
-        val overallBudgetEntity = allBudgets.firstOrNull {
-            it.year == budgetYm.year && it.month == budgetYm.monthValue && it.categoryId == BudgetEntity.OVERALL_CATEGORY_ID
+        val currentMonthBudgets = allBudgets.filter {
+            it.year == currentYm.year && it.month == currentYm.monthValue
         }
-        val overallBudgetProgress = overallBudgetEntity?.let {
-            AnalyticsCalculator.calculateBudgetProgress(it, null, monthTxs)
+        val allBudgetProgress = currentMonthBudgets.map { b ->
+            val cat = if (b.categoryId == BudgetEntity.OVERALL_CATEGORY_ID) null else catsById[b.categoryId]
+            AnalyticsCalculator.calculateBudgetProgress(
+                budget = b,
+                category = cat,
+                monthTransactions = currentMonthTxs,
+                warningThresholdPercent = appSettings.budgetWarningPercent
+            )
+        }
+        val overallBudgetProgress = allBudgetProgress.firstOrNull {
+            it.budget.categoryId == BudgetEntity.OVERALL_CATEGORY_ID
+        }
+        val lowOrExceeded = allBudgetProgress
+            .filter { it.alertState == BudgetAlertState.WARNING || it.alertState == BudgetAlertState.EXCEEDED }
+            .sortedByDescending { it.percentageUsed }
+
+        val periodTxs = allTxs.filter {
+            it.timestampMillis >= analytics.periodRange.startMillis &&
+                it.timestampMillis < analytics.periodRange.endExclusiveMillis
         }
 
         HomeUiState(
-            periodType = periodType,
-            anchorDate = anchorDate,
+            periodType = period.type,
+            anchorDate = period.anchorDate,
+            customStartDate = period.customStartDate,
+            customEndDate = period.customEndDate,
             analytics = analytics,
+            balanceHealth = health,
             todaySpendPaise = todaySpend,
             overallMonthlyBudget = overallBudgetProgress,
+            lowOrExceededBudgets = lowOrExceeded,
+            periodTransactions = periodTxs.take(10),
             recentTransactions = allTxs.take(5),
             categoriesById = catsById,
             totalTransactionCount = allTxs.size,
@@ -212,8 +281,9 @@ class SpendWiseViewModel(
         transactions,
         categories,
         budgets,
-        _budgetMonth
-    ) { allTxs, allCats, allBudgets, ym ->
+        _budgetMonth,
+        settings
+    ) { allTxs, allCats, allBudgets, ym, appSettings ->
         val zone = ZoneId.systemDefault()
         val monthRange = DateUtils.getPeriodRange(PeriodType.MONTH, ym.atDay(1), FirstDayOfWeekOption.MONDAY, zone)
         val monthTxs = allTxs.filter {
@@ -225,13 +295,25 @@ class SpendWiseViewModel(
 
         val overall = monthBudgets
             .firstOrNull { it.categoryId == BudgetEntity.OVERALL_CATEGORY_ID }
-            ?.let { AnalyticsCalculator.calculateBudgetProgress(it, null, monthTxs) }
+            ?.let {
+                AnalyticsCalculator.calculateBudgetProgress(
+                    budget = it,
+                    category = null,
+                    monthTransactions = monthTxs,
+                    warningThresholdPercent = appSettings.budgetWarningPercent
+                )
+            }
 
         val perCategory = monthBudgets
             .filter { it.categoryId != BudgetEntity.OVERALL_CATEGORY_ID }
             .mapNotNull { b ->
                 val cat = catsById[b.categoryId] ?: return@mapNotNull null
-                AnalyticsCalculator.calculateBudgetProgress(b, cat, monthTxs)
+                AnalyticsCalculator.calculateBudgetProgress(
+                    budget = b,
+                    category = cat,
+                    monthTransactions = monthTxs,
+                    warningThresholdPercent = appSettings.budgetWarningPercent
+                )
             }
             .sortedByDescending { it.percentageUsed }
 
@@ -253,19 +335,23 @@ class SpendWiseViewModel(
         transactions,
         categories,
         settings,
-        combine(_analyticsPeriodType, _analyticsAnchorDate) { t, d -> t to d }
-    ) { allTxs, allCats, appSettings, (periodType, anchorDate) ->
+        _analyticsPeriod
+    ) { allTxs, allCats, appSettings, period ->
         val snapshot = AnalyticsCalculator.computeAnalytics(
             allTransactions = allTxs,
             categoriesById = allCats.associateBy { it.id },
-            periodType = periodType,
-            anchorDate = anchorDate,
+            periodType = period.type,
+            anchorDate = period.anchorDate,
             firstDayOfWeek = appSettings.firstDayOfWeek,
-            dateFormat = appSettings.dateFormat
+            dateFormat = appSettings.dateFormat,
+            customStartDate = period.customStartDate,
+            customEndDate = period.customEndDate
         )
         AnalyticsUiState(
-            periodType = periodType,
-            anchorDate = anchorDate,
+            periodType = period.type,
+            anchorDate = period.anchorDate,
+            customStartDate = period.customStartDate,
+            customEndDate = period.customEndDate,
             snapshot = snapshot,
             settings = appSettings
         )
@@ -281,30 +367,86 @@ class SpendWiseViewModel(
 
     // Period controls — Home
     fun setHomePeriodType(type: PeriodType) {
-        _homePeriodType.value = type
-        _homeAnchorDate.value = LocalDate.now()
+        _homePeriod.update { it.copy(type = type, anchorDate = LocalDate.now()) }
+    }
+
+    fun setHomeCustomDateRange(start: LocalDate, end: LocalDate) {
+        val orderedStart = if (start.isAfter(end)) end else start
+        val orderedEnd = if (start.isAfter(end)) start else end
+        _homePeriod.update {
+            it.copy(
+                type = PeriodType.CUSTOM,
+                customStartDate = orderedStart,
+                customEndDate = orderedEnd
+            )
+        }
     }
 
     fun shiftHomePeriod(delta: Long) {
-        _homeAnchorDate.value = DateUtils.shiftAnchorDate(_homeAnchorDate.value, _homePeriodType.value, delta)
+        _homePeriod.update { current ->
+            if (current.type == PeriodType.CUSTOM) {
+                val span = ChronoUnit.DAYS.between(current.customStartDate, current.customEndDate) + 1L
+                current.copy(
+                    customStartDate = current.customStartDate.plusDays(span * delta),
+                    customEndDate = current.customEndDate.plusDays(span * delta)
+                )
+            } else {
+                current.copy(anchorDate = DateUtils.shiftAnchorDate(current.anchorDate, current.type, delta))
+            }
+        }
     }
 
     fun resetHomeToToday() {
-        _homeAnchorDate.value = LocalDate.now()
+        _homePeriod.update { current ->
+            if (current.type == PeriodType.CUSTOM) {
+                val today = LocalDate.now()
+                current.copy(customStartDate = today.minusDays(29), customEndDate = today)
+            } else {
+                current.copy(anchorDate = LocalDate.now())
+            }
+        }
     }
 
     // Period controls — Analytics
     fun setAnalyticsPeriodType(type: PeriodType) {
-        _analyticsPeriodType.value = type
-        _analyticsAnchorDate.value = LocalDate.now()
+        _analyticsPeriod.update { it.copy(type = type, anchorDate = LocalDate.now()) }
+    }
+
+    fun setAnalyticsCustomDateRange(start: LocalDate, end: LocalDate) {
+        val orderedStart = if (start.isAfter(end)) end else start
+        val orderedEnd = if (start.isAfter(end)) start else end
+        _analyticsPeriod.update {
+            it.copy(
+                type = PeriodType.CUSTOM,
+                customStartDate = orderedStart,
+                customEndDate = orderedEnd
+            )
+        }
     }
 
     fun shiftAnalyticsPeriod(delta: Long) {
-        _analyticsAnchorDate.value = DateUtils.shiftAnchorDate(_analyticsAnchorDate.value, _analyticsPeriodType.value, delta)
+        _analyticsPeriod.update { current ->
+            if (current.type == PeriodType.CUSTOM) {
+                val span = ChronoUnit.DAYS.between(current.customStartDate, current.customEndDate) + 1L
+                current.copy(
+                    customStartDate = current.customStartDate.plusDays(span * delta),
+                    customEndDate = current.customEndDate.plusDays(span * delta)
+                )
+            } else {
+                current.copy(anchorDate = DateUtils.shiftAnchorDate(current.anchorDate, current.type, delta))
+            }
+        }
     }
 
     fun resetAnalyticsToToday() {
-        _analyticsAnchorDate.value = LocalDate.now()
+        _analyticsPeriod.update { current ->
+            if (current.type == PeriodType.CUSTOM) {
+                val today = LocalDate.now()
+                current.copy(customStartDate = today.minusDays(29), customEndDate = today)
+            } else {
+                current.copy(anchorDate = LocalDate.now())
+            }
+        }
     }
 
     // Budget month controls
@@ -349,6 +491,14 @@ class SpendWiseViewModel(
         )
     }
 
+    fun applyDateRangeFilter(startMillis: Long, endExclusiveMillis: Long) {
+        _transactionFilter.value = TransactionFilter(
+            startDateMillis = startMillis,
+            endDateExclusiveMillis = endExclusiveMillis,
+            sortOption = TransactionSortOption.DATE_DESC
+        )
+    }
+
     // Transaction CRUD
     fun observeTransaction(id: Long): Flow<TransactionEntity?> = repository.observeTransactionById(id)
 
@@ -364,7 +514,8 @@ class SpendWiseViewModel(
             }
             _uiEvents.emit(
                 UiEvent.ShowSnackbar(
-                    if (isNew) "Transaction saved" else "Transaction updated"
+                    message = if (isNew) "Transaction saved" else "Transaction updated",
+                    tone = ToastTone.SUCCESS
                 )
             )
             onSaved()
@@ -378,7 +529,8 @@ class SpendWiseViewModel(
                 UiEvent.ShowSnackbar(
                     message = "Transaction deleted",
                     actionLabel = "Undo",
-                    undoTransaction = entity
+                    undoTransaction = entity,
+                    tone = ToastTone.WARNING
                 )
             )
         }
@@ -387,14 +539,14 @@ class SpendWiseViewModel(
     fun undoDeleteTransaction(entity: TransactionEntity) {
         viewModelScope.launch {
             repository.insertTransaction(entity)
-            _uiEvents.emit(UiEvent.ShowSnackbar("Transaction restored"))
+            _uiEvents.emit(UiEvent.ShowSnackbar("Transaction restored", tone = ToastTone.SUCCESS))
         }
     }
 
     fun deleteTransactionPermanently(entity: TransactionEntity, onDeleted: () -> Unit = {}) {
         viewModelScope.launch {
             repository.deleteTransaction(entity)
-            _uiEvents.emit(UiEvent.ShowSnackbar("Transaction deleted"))
+            _uiEvents.emit(UiEvent.ShowSnackbar("Transaction deleted", tone = ToastTone.INFO))
             onDeleted()
         }
     }
@@ -422,7 +574,7 @@ class SpendWiseViewModel(
             if (deleted) {
                 _uiEvents.emit(UiEvent.ShowSnackbar("Category deleted"))
             } else {
-                _uiEvents.emit(UiEvent.ShowSnackbar("Move transactions before deleting this category"))
+                _uiEvents.emit(UiEvent.ShowSnackbar("Move transactions before deleting this category", tone = ToastTone.WARNING))
             }
         }
     }
@@ -446,7 +598,7 @@ class SpendWiseViewModel(
     fun deleteBudget(budgetId: Long) {
         viewModelScope.launch {
             repository.deleteBudget(budgetId)
-            _uiEvents.emit(UiEvent.ShowSnackbar("Budget removed"))
+            _uiEvents.emit(UiEvent.ShowSnackbar("Budget removed", tone = ToastTone.INFO))
         }
     }
 
@@ -457,7 +609,7 @@ class SpendWiseViewModel(
             if (copied > 0) {
                 _uiEvents.emit(UiEvent.ShowSnackbar("Copied $copied budget${if (copied == 1) "" else "s"} from last month"))
             } else {
-                _uiEvents.emit(UiEvent.ShowSnackbar("No budgets found in last month"))
+                _uiEvents.emit(UiEvent.ShowSnackbar("No budgets found in last month", tone = ToastTone.INFO))
             }
         }
     }
@@ -465,6 +617,20 @@ class SpendWiseViewModel(
     // Settings
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { repository.setThemeMode(mode) }
+    }
+
+    fun setThemePalette(palette: ThemePalette) {
+        viewModelScope.launch {
+            repository.setThemePalette(palette)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Applied ${palette.label} theme"))
+        }
+    }
+
+    fun setTextColorTheme(theme: TextColorTheme) {
+        viewModelScope.launch {
+            repository.setTextColorTheme(theme)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Text color updated to ${theme.label}"))
+        }
     }
 
     fun setDateFormat(format: DateFormatOption) {
@@ -486,9 +652,134 @@ class SpendWiseViewModel(
         }
     }
 
-    // CSV & Backup / Restore
-    suspend fun generateCsvForRange(startMillis: Long, endExclusiveMillis: Long): Pair<String, Int> =
-        repository.exportTransactionsCsv(startMillis, endExclusiveMillis)
+    fun setLowBalanceThresholdPaise(paise: Long) {
+        viewModelScope.launch {
+            repository.setLowBalanceThresholdPaise(paise)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Low balance alert threshold updated"))
+        }
+    }
+
+    fun setBudgetWarningPercent(percent: Int) {
+        viewModelScope.launch {
+            repository.setBudgetWarningPercent(percent)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Budget warning alert set to $percent%"))
+        }
+    }
+
+    fun setWarnOnInsufficientBalance(enabled: Boolean) {
+        viewModelScope.launch { repository.setWarnOnInsufficientBalance(enabled) }
+    }
+
+    fun setBlockInsufficientBalance(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setBlockInsufficientBalance(enabled)
+            _uiEvents.emit(
+                UiEvent.ShowSnackbar(
+                    if (enabled) "Strict balance guard enabled" else "Strict balance guard disabled"
+                )
+            )
+        }
+    }
+
+    fun setDefaultPaymentMethod(method: PaymentMethod) {
+        viewModelScope.launch { repository.setDefaultPaymentMethod(method) }
+    }
+
+    fun setDefaultTransactionType(type: TransactionType) {
+        viewModelScope.launch { repository.setDefaultTransactionType(type) }
+    }
+
+    fun setHideBalances(hidden: Boolean) {
+        viewModelScope.launch { repository.setHideBalances(hidden) }
+    }
+
+    fun setShowDecimals(show: Boolean) {
+        viewModelScope.launch { repository.setShowDecimals(show) }
+    }
+
+    fun setConfirmBeforeDelete(enabled: Boolean) {
+        viewModelScope.launch { repository.setConfirmBeforeDelete(enabled) }
+    }
+
+    fun setDailyReminderConfig(enabled: Boolean, count: Int, times: List<String>) {
+        viewModelScope.launch {
+            repository.setDailyReminderConfig(enabled, count, times)
+            val msg = if (enabled) {
+                "Daily reminder active ($count time${if (count == 1) "" else "s"}/day)"
+            } else {
+                "Daily reminders turned off"
+            }
+            _uiEvents.emit(UiEvent.ShowSnackbar(msg))
+        }
+    }
+
+    fun resetSettingsToDefaults() {
+        viewModelScope.launch {
+            repository.resetSettingsToDefaults()
+            _uiEvents.emit(UiEvent.ShowSnackbar("Settings reset to defaults", tone = ToastTone.INFO))
+        }
+    }
+
+    // CSV, PDF Bill & Backup / Restore
+    suspend fun generateCsvForRange(
+        startMillis: Long,
+        endExclusiveMillis: Long,
+        typeFilter: TransactionType? = null,
+        includeSummaryRow: Boolean = true
+    ): Pair<String, Int> = repository.exportTransactionsCsv(
+        startMillis = startMillis,
+        endExclusiveMillis = endExclusiveMillis,
+        typeFilter = typeFilter,
+        includeSummaryRow = includeSummaryRow
+    )
+
+    suspend fun generateCsvForCurrentFiltered(includeSummaryRow: Boolean = true): Pair<String, Int> {
+        val currentFilter = _transactionFilter.value
+        val filtered = AnalyticsCalculator.filterAndSortTransactions(transactions.value, currentFilter)
+        return repository.exportFilteredTransactionsCsv(filtered, includeSummaryRow)
+    }
+
+    suspend fun buildPdfBillForRange(
+        startMillis: Long,
+        endExclusiveMillis: Long,
+        periodLabel: String,
+        typeFilter: TransactionType? = null,
+        includeCategorySummary: Boolean = true
+    ): PdfBillData = repository.buildPdfBillForRange(
+        startMillis = startMillis,
+        endExclusiveMillis = endExclusiveMillis,
+        periodLabel = periodLabel,
+        typeFilter = typeFilter,
+        includeCategorySummary = includeCategorySummary
+    )
+
+    suspend fun buildPdfBillForCurrentFiltered(): PdfBillData {
+        val currentFilter = _transactionFilter.value
+        val filtered = AnalyticsCalculator.filterAndSortTransactions(transactions.value, currentFilter)
+        val periodLabel = if (currentFilter.hasActiveFilters) "Filtered Transactions" else "All Transactions"
+        return repository.buildPdfBillForTransactions(
+            transactions = filtered,
+            periodLabel = periodLabel,
+            title = "Filtered Statement Bill",
+            includeCategorySummary = true
+        )
+    }
+
+    suspend fun buildSingleTransactionBill(transaction: TransactionEntity): PdfBillData {
+        val dateStr = DateUtils.formatDate(transaction.timestampMillis, settings.value.dateFormat)
+        return repository.buildPdfBillForTransactions(
+            transactions = listOf(transaction),
+            periodLabel = dateStr,
+            title = if (transaction.type == TransactionType.INCOME) "Income Receipt" else "Expense Receipt",
+            includeCategorySummary = false
+        )
+    }
+
+    suspend fun countTransactionsInRange(
+        startMillis: Long,
+        endExclusiveMillis: Long,
+        typeFilter: TransactionType? = null
+    ): Int = repository.countTransactionsInRange(startMillis, endExclusiveMillis, typeFilter)
 
     suspend fun generateFullBackupJson(): String = repository.createFullBackupJson()
 
@@ -510,14 +801,14 @@ class SpendWiseViewModel(
         viewModelScope.launch {
             repository.deleteAllData()
             _transactionFilter.value = TransactionFilter()
-            _uiEvents.emit(UiEvent.ShowSnackbar("All data cleared"))
+            _uiEvents.emit(UiEvent.ShowSnackbar("All data cleared", tone = ToastTone.WARNING))
             onDone()
         }
     }
 
-    fun showMessage(message: String) {
+    fun showMessage(message: String, tone: ToastTone = ToastTone.INFO) {
         viewModelScope.launch {
-            _uiEvents.emit(UiEvent.ShowSnackbar(message))
+            _uiEvents.emit(UiEvent.ShowSnackbar(message = message, tone = tone))
         }
     }
 

@@ -11,6 +11,7 @@ import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
@@ -91,16 +92,48 @@ object DateUtils {
         else -> date.format(fullGroupHeaderFormatter)
     }
 
+    fun getCustomPeriodRange(
+        startDate: LocalDate,
+        endDate: LocalDate,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): PeriodRange {
+        val orderedStart = if (startDate.isAfter(endDate)) endDate else startDate
+        val orderedEnd = if (startDate.isAfter(endDate)) startDate else endDate
+        val label = when {
+            orderedStart == orderedEnd -> orderedStart.format(dayMonthYearFormatter)
+            orderedStart.year == orderedEnd.year ->
+                "${orderedStart.format(dayMonthFormatter)} – ${orderedEnd.format(dayMonthYearFormatter)}"
+            else ->
+                "${orderedStart.format(dayMonthYearFormatter)} – ${orderedEnd.format(dayMonthYearFormatter)}"
+        }
+        return PeriodRange(
+            type = PeriodType.CUSTOM,
+            startDate = orderedStart,
+            endDateInclusive = orderedEnd,
+            startMillis = startOfDayMillis(orderedStart, zoneId),
+            endExclusiveMillis = endOfDayExclusiveMillis(orderedEnd, zoneId),
+            label = label
+        )
+    }
+
     /**
-     * Computes exact PeriodRange for WEEK, MONTH, or YEAR containing [anchorDate],
+     * Computes exact PeriodRange for WEEK, MONTH, YEAR, or CUSTOM containing [anchorDate],
      * respecting [firstDayOfWeek] and local [zoneId] (handles leap years and DST safely).
      */
     fun getPeriodRange(
         type: PeriodType,
         anchorDate: LocalDate,
         firstDayOfWeek: FirstDayOfWeekOption = FirstDayOfWeekOption.MONDAY,
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        customStartDate: LocalDate? = null,
+        customEndDate: LocalDate? = null
     ): PeriodRange {
+        if (type == PeriodType.CUSTOM) {
+            val start = customStartDate ?: anchorDate.minusDays(29)
+            val end = customEndDate ?: anchorDate
+            return getCustomPeriodRange(start, end, zoneId)
+        }
+
         val startDate: LocalDate
         val endDate: LocalDate
         val label: String
@@ -131,6 +164,11 @@ object DateUtils {
                 endDate = LocalDate.of(anchorDate.year, 12, 31)
                 label = anchorDate.year.toString()
             }
+            PeriodType.CUSTOM -> {
+                startDate = anchorDate.minusDays(29)
+                endDate = anchorDate
+                label = "${startDate.format(dayMonthFormatter)} – ${endDate.format(dayMonthYearFormatter)}"
+            }
         }
 
         return PeriodRange(
@@ -148,6 +186,7 @@ object DateUtils {
             PeriodType.WEEK -> anchorDate.plusWeeks(delta)
             PeriodType.MONTH -> anchorDate.plusMonths(delta)
             PeriodType.YEAR -> anchorDate.plusYears(delta)
+            PeriodType.CUSTOM -> anchorDate.plusDays(delta)
         }
 
     fun getPreviousPeriodRange(
@@ -155,6 +194,12 @@ object DateUtils {
         firstDayOfWeek: FirstDayOfWeekOption = FirstDayOfWeekOption.MONDAY,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): PeriodRange {
+        if (current.type == PeriodType.CUSTOM) {
+            val spanDays = ChronoUnit.DAYS.between(current.startDate, current.endDateInclusive) + 1L
+            val prevEnd = current.startDate.minusDays(1)
+            val prevStart = prevEnd.minusDays(spanDays - 1L)
+            return getCustomPeriodRange(prevStart, prevEnd, zoneId)
+        }
         val prevAnchor = shiftAnchorDate(current.startDate, current.type, -1L)
         return getPeriodRange(current.type, prevAnchor, firstDayOfWeek, zoneId)
     }
