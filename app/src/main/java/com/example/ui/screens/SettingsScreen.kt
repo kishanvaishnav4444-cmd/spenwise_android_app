@@ -66,6 +66,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -92,6 +93,7 @@ import com.example.data.export.PdfBillData
 import com.example.data.export.PdfBillExporter
 import com.example.data.export.ValidatedBackupData
 import com.example.domain.model.AppSettings
+import com.example.domain.model.BalanceHealth
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
 import com.example.domain.model.PaymentMethod
@@ -126,6 +128,7 @@ private data class CsvExportRequest(
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    balanceHealth: BalanceHealth,
     canUseBiometricLock: Boolean,
     onThemeModeChange: (ThemeMode) -> Unit,
     onThemePaletteChange: (ThemePalette) -> Unit,
@@ -133,6 +136,7 @@ fun SettingsScreen(
     onDateFormatChange: (DateFormatOption) -> Unit,
     onFirstDayChange: (FirstDayOfWeekOption) -> Unit,
     onBiometricToggle: (Boolean) -> Unit,
+    onInitialBalanceChange: (Long) -> Unit,
     onLowBalanceThresholdChange: (Long) -> Unit,
     onBudgetWarningPercentChange: (Int) -> Unit,
     onWarnInsufficientToggle: (Boolean) -> Unit,
@@ -171,6 +175,7 @@ fun SettingsScreen(
     var showReminderScheduleDialog by remember { mutableStateOf(false) }
     var showDateFormatDialog by remember { mutableStateOf(false) }
     var showFirstDayDialog by remember { mutableStateOf(false) }
+    var showInitialBalanceDialog by remember { mutableStateOf(false) }
     var showLowBalanceDialog by remember { mutableStateOf(false) }
     var showBudgetAlertPctDialog by remember { mutableStateOf(false) }
     var showDefaultPaymentDialog by remember { mutableStateOf(false) }
@@ -524,6 +529,16 @@ fun SettingsScreen(
         // Money & Balance Alerts
         item(key = "money_alerts_group") {
             SettingsSectionCard(title = "Money & Balance Alerts") {
+                val initialText = MoneyFormatter.formatInr(settings.initialBalancePaise, trimZeroPaise = true)
+                val availText = MoneyFormatter.formatInr(balanceHealth.availableBalancePaise, trimZeroPaise = true)
+                SettingsRow(
+                    icon = Icons.Rounded.AccountBalanceWallet,
+                    title = "Initial / Wallet Balance",
+                    subtitle = "Opening seed: $initialText · Available now: $availText",
+                    onClick = { showInitialBalanceDialog = true },
+                    testTag = "settings_initial_balance_row"
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 val thresholdText = if (settings.lowBalanceThresholdPaise == 0L) {
                     "Off (₹0)"
                 } else {
@@ -532,7 +547,7 @@ fun SettingsScreen(
                 SettingsRow(
                     icon = Icons.Rounded.WarningAmber,
                     title = "Low Money Threshold",
-                    subtitle = "Alert when available balance drops to $thresholdText or below",
+                    subtitle = "Alert when available balance or monthly budget drops to $thresholdText or below",
                     onClick = { showLowBalanceDialog = true },
                     testTag = "settings_low_balance_row"
                 )
@@ -884,6 +899,174 @@ fun SettingsScreen(
         )
     }
 
+    // Initial / Current Wallet Balance Dialog
+    if (showInitialBalanceDialog) {
+        var useCurrentWalletMode by remember { mutableStateOf(false) }
+        var input by remember(useCurrentWalletMode) {
+            mutableStateOf(
+                if (useCurrentWalletMode) {
+                    val cur = balanceHealth.availableBalancePaise.coerceAtLeast(0L)
+                    if (cur == 0L) "0" else MoneyFormatter.paiseToEditableString(cur)
+                } else {
+                    if (settings.initialBalancePaise == 0L) "0"
+                    else MoneyFormatter.paiseToEditableString(settings.initialBalancePaise)
+                }
+            )
+        }
+        var err by remember { mutableStateOf<String?>(null) }
+
+        val parsedInputPaise = if (input.trim() == "0") 0L else MoneyFormatter.parseRupeeInputToPaise(input)
+        val netTransactionsPaise = balanceHealth.totalIncomePaise - balanceHealth.totalExpensePaise
+        val previewInitialPaise = when {
+            parsedInputPaise == null -> settings.initialBalancePaise
+            useCurrentWalletMode -> parsedInputPaise - netTransactionsPaise
+            else -> parsedInputPaise
+        }
+        val previewAvailablePaise = previewInitialPaise + netTransactionsPaise
+
+        AlertDialog(
+            onDismissRequest = { showInitialBalanceDialog = false },
+            title = { Text("Initial / Wallet Balance") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Available Balance is calculated as Initial Balance + All Income − All Expenses.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !useCurrentWalletMode,
+                            onClick = {
+                                useCurrentWalletMode = false
+                                err = null
+                            },
+                            label = { Text("Initial Balance") },
+                            modifier = Modifier.testTag("wallet_mode_initial")
+                        )
+                        FilterChip(
+                            selected = useCurrentWalletMode,
+                            onClick = {
+                                useCurrentWalletMode = true
+                                err = null
+                            },
+                            label = { Text("Current Wallet") },
+                            modifier = Modifier.testTag("wallet_mode_current")
+                        )
+                    }
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { raw ->
+                            val cleaned = raw.filter { it.isDigit() || it == '.' }
+                            if (cleaned.count { it == '.' } <= 1) {
+                                input = cleaned
+                                err = null
+                            }
+                        },
+                        prefix = { Text("₹ ") },
+                        label = {
+                            Text(if (useCurrentWalletMode) "Desired current wallet balance" else "Opening / initial balance")
+                        },
+                        singleLine = true,
+                        isError = err != null,
+                        supportingText = err?.let { msg -> { Text(msg) } },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_initial_balance_input")
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Initial Balance", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    MoneyFormatter.formatInr(previewInitialPaise.coerceAtLeast(0L), trimZeroPaise = true),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("+ All Income", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    MoneyFormatter.formatInr(balanceHealth.totalIncomePaise, trimZeroPaise = true),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.income
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("− All Expenses", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    MoneyFormatter.formatInr(balanceHealth.totalExpensePaise, trimZeroPaise = true),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.expense
+                                )
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Available Balance", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    MoneyFormatter.formatInr(previewAvailablePaise, trimZeroPaise = true),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (previewAvailablePaise >= 0L) MaterialTheme.colorScheme.primary else semantic.expense
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val paise = if (input.trim() == "0") 0L else MoneyFormatter.parseRupeeInputToPaise(input)
+                        val baseErr = ValidationUtils.validateLowBalanceThreshold(paise)
+                        if (baseErr != null) {
+                            err = baseErr
+                        } else {
+                            val computedInitial = if (useCurrentWalletMode) {
+                                paise!! - netTransactionsPaise
+                            } else {
+                                paise!!
+                            }
+                            if (computedInitial < 0L) {
+                                err = "Recorded net income (${MoneyFormatter.formatInr(netTransactionsPaise, trimZeroPaise = true)}) already exceeds this wallet balance."
+                            } else if (computedInitial > MoneyFormatter.MAX_AMOUNT_PAISE) {
+                                err = "Resulting initial balance exceeds ₹99,99,99,999"
+                            } else {
+                                onInitialBalanceChange(computedInitial)
+                                showInitialBalanceDialog = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("settings_initial_balance_save")
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showInitialBalanceDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     // Low Balance Threshold Dialog
     if (showLowBalanceDialog) {
         var input by remember {
@@ -899,7 +1082,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Show a Low Money indicator whenever your available balance is at or below this amount. Set ₹0 to disable low-balance alerts.",
+                        text = "Show a Low Money indicator whenever your available balance or monthly budget remaining is at or below this amount. Set ₹0 to disable low-money alerts.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

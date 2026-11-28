@@ -201,6 +201,60 @@ class SpendWiseEnhancementsTest {
     }
 
     @Test
+    fun `available balance sums initial wallet balance plus all income minus all expenses`() {
+        val txs = listOf(
+            TransactionEntity(
+                id = 1L,
+                type = TransactionType.INCOME,
+                amountPaise = 500_000L, // ₹5,000
+                categoryId = 2L,
+                description = "Freelance",
+                timestampMillis = DateUtils.toEpochMillis(LocalDate.of(2026, 11, 2), LocalTime.of(10, 0), istZone),
+                paymentMethod = PaymentMethod.UPI
+            ),
+            TransactionEntity(
+                id = 2L,
+                type = TransactionType.EXPENSE,
+                amountPaise = 120_000L, // ₹1,200
+                categoryId = 1L,
+                description = "Groceries",
+                timestampMillis = DateUtils.toEpochMillis(LocalDate.of(2026, 11, 4), LocalTime.of(18, 0), istZone),
+                paymentMethod = PaymentMethod.UPI
+            )
+        )
+
+        val health = AnalyticsCalculator.calculateBalanceHealth(
+            allTransactions = txs,
+            lowBalanceThresholdPaise = 200_000L,
+            initialBalancePaise = 1_000_000L // ₹10,000 initial wallet seed
+        )
+
+        assertEquals(1_000_000L, health.initialBalancePaise)
+        assertEquals(500_000L, health.totalIncomePaise)
+        assertEquals(120_000L, health.totalExpensePaise)
+        assertEquals(1_380_000L, health.availableBalancePaise) // ₹10,000 + ₹5,000 - ₹1,200 = ₹13,800
+        assertEquals(com.example.domain.model.BalanceStatus.HEALTHY, health.status)
+
+        val lowHealth = AnalyticsCalculator.calculateBalanceHealth(
+            allTransactions = listOf(
+                TransactionEntity(
+                    id = 3L,
+                    type = TransactionType.EXPENSE,
+                    amountPaise = 850_000L, // ₹8,500
+                    categoryId = 1L,
+                    description = "Rent",
+                    timestampMillis = DateUtils.toEpochMillis(LocalDate.of(2026, 11, 5), LocalTime.of(9, 0), istZone),
+                    paymentMethod = PaymentMethod.BANK_TRANSFER
+                )
+            ),
+            lowBalanceThresholdPaise = 200_000L, // ₹2,000 threshold
+            initialBalancePaise = 1_000_000L // ₹10,000 initial -> ₹1,500 left (LOW)
+        )
+        assertEquals(150_000L, lowHealth.availableBalancePaise)
+        assertEquals(com.example.domain.model.BalanceStatus.LOW, lowHealth.status)
+    }
+
+    @Test
     fun `daily reminder scheduler adjusts times cleanly and rolls past times to next day`() {
         val adjusted = DailyReminderScheduler.adjustTimesForCount(listOf("08:30"), 3)
         assertEquals(3, adjusted.size)

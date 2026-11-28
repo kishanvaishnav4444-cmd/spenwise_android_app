@@ -166,19 +166,21 @@ object AnalyticsCalculator {
 
     fun calculateBalanceHealth(
         allTransactions: List<TransactionEntity>,
-        lowBalanceThresholdPaise: Long
+        lowBalanceThresholdPaise: Long,
+        initialBalancePaise: Long = 0L
     ): BalanceHealth {
-        if (allTransactions.isEmpty()) {
+        if (allTransactions.isEmpty() && initialBalancePaise == 0L) {
             return BalanceHealth(
                 totalIncomePaise = 0L,
                 totalExpensePaise = 0L,
                 availableBalancePaise = 0L,
                 lowBalanceThresholdPaise = lowBalanceThresholdPaise,
-                status = BalanceStatus.NO_DATA
+                status = BalanceStatus.NO_DATA,
+                initialBalancePaise = 0L
             )
         }
         val totals = calculateTotals(allTransactions)
-        val available = totals.savingsPaise
+        val available = initialBalancePaise + totals.incomePaise - totals.expensePaise
         val status = when {
             available <= 0L -> BalanceStatus.INSUFFICIENT
             lowBalanceThresholdPaise > 0L && available <= lowBalanceThresholdPaise -> BalanceStatus.LOW
@@ -189,7 +191,8 @@ object AnalyticsCalculator {
             totalExpensePaise = totals.expensePaise,
             availableBalancePaise = available,
             lowBalanceThresholdPaise = lowBalanceThresholdPaise,
-            status = status
+            status = status,
+            initialBalancePaise = initialBalancePaise
         )
     }
 

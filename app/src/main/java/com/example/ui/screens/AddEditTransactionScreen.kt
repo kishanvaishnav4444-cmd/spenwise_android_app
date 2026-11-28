@@ -72,7 +72,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.TransactionEntity
-import com.example.domain.analytics.BudgetProgress
 import com.example.domain.model.AppSettings
 import com.example.domain.model.BalanceHealth
 import com.example.domain.model.BalanceStatus
@@ -87,7 +86,6 @@ import com.example.ui.theme.SpendWiseThemeExtras
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.YearMonth
 import java.time.ZoneOffset
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -98,7 +96,6 @@ fun AddEditTransactionScreen(
     categories: List<CategoryEntity>,
     settings: AppSettings,
     balanceHealth: BalanceHealth,
-    overallMonthlyBudget: BudgetProgress? = null,
     onSave: (TransactionEntity) -> Unit,
     onDelete: ((TransactionEntity) -> Unit)? = null,
     onManageCategories: () -> Unit,
@@ -168,10 +165,9 @@ fun AddEditTransactionScreen(
 
     val parsedPaise = remember(amountInput) { MoneyFormatter.parseRupeeInputToPaise(amountInput) }
 
-    val hasIncomeRecorded = balanceHealth.totalIncomePaise > 0L
-    val useBudgetAsBalance = !hasIncomeRecorded && overallMonthlyBudget != null
+    val hasSeededFunds = balanceHealth.initialBalancePaise > 0L || balanceHealth.totalIncomePaise > 0L
 
-    // Available balance excluding the existing transaction if editing
+    // Available Balance = Initial Balance + All Income - All Expenses (excluding existing tx when editing)
     val availableBeforeThisTx = remember(balanceHealth, existingTransaction) {
         val base = balanceHealth.availableBalancePaise
         if (existingTransaction == null) {
@@ -183,50 +179,14 @@ fun AddEditTransactionScreen(
         }
     }
 
-    val budgetRemainingBeforeThisTx = remember(overallMonthlyBudget, existingTransaction) {
-        val budget = overallMonthlyBudget ?: return@remember null
-        val base = budget.remainingPaise
-        if (existingTransaction != null && existingTransaction.type == TransactionType.EXPENSE) {
-            val txYm = YearMonth.from(DateUtils.toLocalDate(existingTransaction.timestampMillis))
-            if (txYm.year == budget.budget.year && txYm.monthValue == budget.budget.month) {
-                base + existingTransaction.amountPaise
-            } else {
-                base
-            }
-        } else {
-            base
-        }
-    }
-
-    // Funding basis used for live balance/budget validation:
-    // - If user has recorded Income -> validate against real Available Balance
-    // - Else if user set a Monthly Budget -> validate against Monthly Budget Remaining
-    // - Else (neither income nor budget yet) -> null (do not falsely show "Insufficient money: ₹0")
-    val effectiveAvailablePaise: Long? = when {
-        hasIncomeRecorded -> availableBeforeThisTx
-        useBudgetAsBalance -> budgetRemainingBeforeThisTx
-        else -> null
-    }
-
-    val effectiveLowThresholdPaise: Long = when {
-        hasIncomeRecorded -> settings.lowBalanceThresholdPaise
-        useBudgetAsBalance -> {
-            val limit = overallMonthlyBudget!!.budget.limitPaise
-            ((limit * (100 - settings.budgetWarningPercent)) / 100L).coerceAtLeast(0L)
-        }
-        else -> 0L
-    }
-
-    // Live balance/budget impact evaluation while typing an expense
+    // Live balance impact evaluation while typing an expense
     val liveBalanceCheck = remember(
         parsedPaise,
         type,
-        effectiveAvailablePaise,
-        effectiveLowThresholdPaise,
-        useBudgetAsBalance,
+        availableBeforeThisTx,
         settings
     ) {
-        if (type != TransactionType.EXPENSE || parsedPaise == null || parsedPaise <= 0L || effectiveAvailablePaise == null) {
+        if (type != TransactionType.EXPENSE || parsedPaise == null || parsedPaise <= 0L) {
             null
         } else {
             ValidationUtils.validateTransaction(
@@ -235,11 +195,10 @@ fun AddEditTransactionScreen(
                 description = "",
                 notes = "",
                 type = TransactionType.EXPENSE,
-                availableBalanceBeforeTxPaise = effectiveAvailablePaise,
-                lowBalanceThresholdPaise = effectiveLowThresholdPaise,
+                availableBalanceBeforeTxPaise = availableBeforeThisTx,
+                lowBalanceThresholdPaise = settings.lowBalanceThresholdPaise,
                 warnOnInsufficientBalance = settings.warnOnInsufficientBalance,
-                blockInsufficientBalance = settings.blockInsufficientBalance,
-                fundLabel = if (useBudgetAsBalance) "remaining monthly budget" else "available balance"
+                blockInsufficientBalance = settings.blockInsufficientBalance
             )
         }
     }
@@ -278,11 +237,10 @@ fun AddEditTransactionScreen(
             description = description.trim(),
             notes = notes.trim(),
             type = type,
-            availableBalanceBeforeTxPaise = effectiveAvailablePaise,
-            lowBalanceThresholdPaise = effectiveLowThresholdPaise,
+            availableBalanceBeforeTxPaise = availableBeforeThisTx,
+            lowBalanceThresholdPaise = settings.lowBalanceThresholdPaise,
             warnOnInsufficientBalance = settings.warnOnInsufficientBalance,
-            blockInsufficientBalance = settings.blockInsufficientBalance,
-            fundLabel = if (useBudgetAsBalance) "remaining monthly budget" else "available balance"
+            blockInsufficientBalance = settings.blockInsufficientBalance
         )
         validation = result
         if (!result.isValid) return
@@ -303,11 +261,9 @@ fun AddEditTransactionScreen(
             updatedAtMillis = now
         )
 
-        // If expense exceeds tracked available balance or monthly budget (non-blocking mode), ask user to confirm
-        val exceedsTrackedFunds = type == TransactionType.EXPENSE &&
-            effectiveAvailablePaise != null &&
-            (effectiveAvailablePaise - parsedPaise) < 0L
-        if (exceedsTrackedFunds && settings.warnOnInsufficientBalance && !settings.blockInsufficientBalance) {
+        // If expense exceeds Available Balance (non-blocking mode), ask user to confirm
+        val exceedsBalance = type == TransactionType.EXPENSE && (availableBeforeThisTx - parsedPaise) < 0L
+        if (exceedsBalance && settings.warnOnInsufficientBalance && !settings.blockInsufficientBalance) {
             pendingInsufficientSave = entity
         } else {
             onSave(entity)
@@ -399,57 +355,18 @@ fun AddEditTransactionScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         if (type == TransactionType.EXPENSE) {
-                            when {
-                                hasIncomeRecorded -> {
-                                    val pillColor = when {
-                                        availableBeforeThisTx <= 0L -> semantic.expense
-                                        settings.lowBalanceThresholdPaise > 0L && availableBeforeThisTx <= settings.lowBalanceThresholdPaise -> semantic.warning
-                                        else -> semantic.income
-                                    }
-                                    Text(
-                                        text = "Avail: ${MoneyFormatter.formatInr(availableBeforeThisTx, trimZeroPaise = true)}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = pillColor,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.testTag("tx_available_balance_label")
-                                    )
-                                }
-                                useBudgetAsBalance && budgetRemainingBeforeThisTx != null -> {
-                                    val pillColor = when {
-                                        budgetRemainingBeforeThisTx <= 0L -> semantic.expense
-                                        budgetRemainingBeforeThisTx <= effectiveLowThresholdPaise -> semantic.warning
-                                        else -> semantic.income
-                                    }
-                                    Text(
-                                        text = "Budget left: ${MoneyFormatter.formatInr(budgetRemainingBeforeThisTx, trimZeroPaise = true)}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = pillColor,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.testTag("tx_available_balance_label")
-                                    )
-                                }
-                                else -> {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable {
-                                                type = TransactionType.INCOME
-                                                validation = validation.copy(balanceError = null, balanceWarning = null)
-                                            }
-                                            .testTag("tx_add_balance_shortcut")
-                                    ) {
-                                        Text(
-                                            text = "+ Add Balance",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
+                            val pillColor = when {
+                                availableBeforeThisTx <= 0L -> semantic.expense
+                                settings.lowBalanceThresholdPaise > 0L && availableBeforeThisTx <= settings.lowBalanceThresholdPaise -> semantic.warning
+                                else -> semantic.income
                             }
+                            Text(
+                                text = "Avail: ${MoneyFormatter.formatInr(availableBeforeThisTx, trimZeroPaise = true)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = pillColor,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.testTag("tx_available_balance_label")
+                            )
                         }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
@@ -573,19 +490,15 @@ fun AddEditTransactionScreen(
                         }
                     }
 
-                    // Helpful tip so users always know they can add wallet balance via Income
-                    if (type == TransactionType.EXPENSE && !hasIncomeRecorded && !isEditing) {
+                    // Helpful tip when wallet has no initial balance or income recorded yet
+                    if (type == TransactionType.EXPENSE && !hasSeededFunds && !isEditing) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = if (useBudgetAsBalance) {
-                                    "Checking against monthly budget ·"
-                                } else {
-                                    "Want to track wallet balance?"
-                                },
+                                text = "Set Initial Balance in Settings or",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -908,17 +821,14 @@ fun AddEditTransactionScreen(
     }
 
     pendingInsufficientSave?.let { entityToSave ->
-        val trackedAvail = effectiveAvailablePaise ?: 0L
-        val shortfall = MoneyFormatter.formatInr(entityToSave.amountPaise - trackedAvail)
-        val avail = MoneyFormatter.formatInr(trackedAvail.coerceAtLeast(0L))
-        val dialogTitle = if (useBudgetAsBalance) "Exceeds Monthly Budget" else "Insufficient Balance"
-        val sourceLabel = if (useBudgetAsBalance) "remaining monthly budget" else "available balance"
+        val shortfall = MoneyFormatter.formatInr(entityToSave.amountPaise - availableBeforeThisTx)
+        val avail = MoneyFormatter.formatInr(availableBeforeThisTx.coerceAtLeast(0L))
         AlertDialog(
             onDismissRequest = { pendingInsufficientSave = null },
-            title = { Text(dialogTitle) },
+            title = { Text("Insufficient Balance") },
             text = {
                 Text(
-                    "This ${MoneyFormatter.formatInr(entityToSave.amountPaise)} expense exceeds your $sourceLabel ($avail) by $shortfall. Do you still want to record it?"
+                    "This ${MoneyFormatter.formatInr(entityToSave.amountPaise)} expense exceeds your available balance ($avail) by $shortfall. Do you still want to record it?"
                 )
             },
             confirmButton = {

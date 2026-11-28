@@ -87,7 +87,8 @@ data class BalanceHealth(
     val totalExpensePaise: Long,
     val availableBalancePaise: Long,
     val lowBalanceThresholdPaise: Long,
-    val status: BalanceStatus
+    val status: BalanceStatus,
+    val initialBalancePaise: Long = 0L
 )
 
 data class AppSettings(
@@ -98,6 +99,7 @@ data class AppSettings(
     val firstDayOfWeek: FirstDayOfWeekOption = FirstDayOfWeekOption.MONDAY,
     val biometricLockEnabled: Boolean = false,
     val lastBackupTimestampMillis: Long? = null,
+    val initialBalancePaise: Long = 0L,
     val lowBalanceThresholdPaise: Long = DEFAULT_LOW_BALANCE_THRESHOLD_PAISE,
     val budgetWarningPercent: Int = DEFAULT_BUDGET_WARNING_PERCENT,
     val warnOnInsufficientBalance: Boolean = true,

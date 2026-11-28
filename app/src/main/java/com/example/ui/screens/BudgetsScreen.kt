@@ -262,6 +262,7 @@ fun BudgetsScreen(
                     progress = state.overallBudget,
                     title = "Overall Monthly Budget",
                     isOverall = true,
+                    lowMoneyThresholdPaise = if (state.warnOnInsufficientBalance) state.lowBalanceThresholdPaise else 0L,
                     onEdit = {
                         editTarget = BudgetEditTarget(
                             categoryId = BudgetEntity.OVERALL_CATEGORY_ID,
@@ -411,13 +412,15 @@ private fun BudgetProgressCard(
     title: String,
     isOverall: Boolean,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    lowMoneyThresholdPaise: Long = 0L
 ) {
     val semantic = SpendWiseThemeExtras.colors
-    val barColor = when (progress.alertState) {
-        BudgetAlertState.EXCEEDED -> semantic.expense
-        BudgetAlertState.WARNING -> semantic.warning
-        BudgetAlertState.NORMAL -> semantic.income
+    val hitLowMoneyThreshold = isOverall && lowMoneyThresholdPaise > 0L && progress.remainingPaise <= lowMoneyThresholdPaise
+    val barColor = when {
+        progress.alertState == BudgetAlertState.EXCEEDED -> semantic.expense
+        progress.alertState == BudgetAlertState.WARNING || hitLowMoneyThreshold -> semantic.warning
+        else -> semantic.income
     }
     val pctLabel = AnalyticsCalculator.roundPercentOneDecimal(progress.percentageUsed)
 
@@ -531,15 +534,18 @@ private fun BudgetProgressCard(
                 }
             }
 
-            if (progress.alertState != BudgetAlertState.NORMAL) {
+            if (progress.alertState != BudgetAlertState.NORMAL || hitLowMoneyThreshold) {
                 Spacer(modifier = Modifier.height(12.dp))
                 val isExceeded = progress.alertState == BudgetAlertState.EXCEEDED
                 val bg = if (isExceeded) semantic.expenseContainer else semantic.warningContainer
                 val fg = if (isExceeded) semantic.expense else semantic.warning
-                val msg = if (isExceeded) {
-                    "Budget exceeded by ${MoneyFormatter.formatInr(abs(progress.remainingPaise))} ($pctLabel used)"
-                } else {
-                    "Approaching budget limit — $pctLabel used, ${MoneyFormatter.formatInr(progress.remainingPaise)} left"
+                val msg = when {
+                    isExceeded ->
+                        "Budget exceeded by ${MoneyFormatter.formatInr(abs(progress.remainingPaise))} ($pctLabel used)"
+                    progress.alertState == BudgetAlertState.WARNING ->
+                        "Approaching budget limit — $pctLabel used, ${MoneyFormatter.formatInr(progress.remainingPaise)} left"
+                    else ->
+                        "Low money alert: Remaining budget (${MoneyFormatter.formatInr(progress.remainingPaise, trimZeroPaise = true)}) is at or below your ${MoneyFormatter.formatInr(lowMoneyThresholdPaise, trimZeroPaise = true)} threshold"
                 }
                 Surface(
                     shape = RoundedCornerShape(12.dp),

@@ -105,7 +105,9 @@ data class BudgetsUiState(
     val categoryBudgets: List<BudgetProgress> = emptyList(),
     val expenseCategories: List<CategoryEntity> = emptyList(),
     val hasPreviousMonthBudgets: Boolean = false,
-    val monthTotalExpensePaise: Long = 0L
+    val monthTotalExpensePaise: Long = 0L,
+    val lowBalanceThresholdPaise: Long = AppSettings.DEFAULT_LOW_BALANCE_THRESHOLD_PAISE,
+    val warnOnInsufficientBalance: Boolean = true
 )
 
 data class AnalyticsUiState(
@@ -158,19 +160,12 @@ class SpendWiseViewModel(
         }
     }
 
-    val balanceHealth: StateFlow<BalanceHealth> = combine(
-        transactions,
-        settings
-    ) { allTxs, appSettings ->
-        AnalyticsCalculator.calculateBalanceHealth(
-            allTransactions = allTxs,
-            lowBalanceThresholdPaise = appSettings.lowBalanceThresholdPaise
+    val balanceHealth: StateFlow<BalanceHealth> = repository.balanceHealth
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            BalanceHealth(0L, 0L, 0L, AppSettings.DEFAULT_LOW_BALANCE_THRESHOLD_PAISE, BalanceStatus.NO_DATA)
         )
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5_000),
-        BalanceHealth(0L, 0L, 0L, AppSettings.DEFAULT_LOW_BALANCE_THRESHOLD_PAISE, BalanceStatus.NO_DATA)
-    )
 
     val homeState: StateFlow<HomeUiState> = combine(
         transactions,
@@ -196,7 +191,8 @@ class SpendWiseViewModel(
         )
         val health = AnalyticsCalculator.calculateBalanceHealth(
             allTransactions = allTxs,
-            lowBalanceThresholdPaise = appSettings.lowBalanceThresholdPaise
+            lowBalanceThresholdPaise = appSettings.lowBalanceThresholdPaise,
+            initialBalancePaise = appSettings.initialBalancePaise
         )
 
         val todayStart = DateUtils.startOfDayMillis(today, zone)
@@ -327,7 +323,9 @@ class SpendWiseViewModel(
             categoryBudgets = perCategory,
             expenseCategories = expenseCats,
             hasPreviousMonthBudgets = hasPrev,
-            monthTotalExpensePaise = monthExpense
+            monthTotalExpensePaise = monthExpense,
+            lowBalanceThresholdPaise = appSettings.lowBalanceThresholdPaise,
+            warnOnInsufficientBalance = appSettings.warnOnInsufficientBalance
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BudgetsUiState())
 
@@ -649,6 +647,13 @@ class SpendWiseViewModel(
                     if (enabled) "App lock enabled" else "App lock disabled"
                 )
             )
+        }
+    }
+
+    fun setInitialBalancePaise(paise: Long) {
+        viewModelScope.launch {
+            repository.setInitialBalancePaise(paise)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Initial wallet balance updated"))
         }
     }
 

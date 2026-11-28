@@ -389,6 +389,7 @@ fun SpendWiseRootApp(
                         composable(SpendWiseRoutes.SETTINGS) {
                             SettingsScreen(
                                 settings = settings,
+                                balanceHealth = balanceHealth,
                                 canUseBiometricLock = canUseBiometricLock,
                                 onThemeModeChange = viewModel::setThemeMode,
                                 onThemePaletteChange = viewModel::setThemePalette,
@@ -396,6 +397,7 @@ fun SpendWiseRootApp(
                                 onDateFormatChange = viewModel::setDateFormat,
                                 onFirstDayChange = viewModel::setFirstDayOfWeek,
                                 onBiometricToggle = viewModel::setBiometricLockEnabled,
+                                onInitialBalanceChange = viewModel::setInitialBalancePaise,
                                 onLowBalanceThresholdChange = viewModel::setLowBalanceThresholdPaise,
                                 onBudgetWarningPercentChange = viewModel::setBudgetWarningPercent,
                                 onWarnInsufficientToggle = viewModel::setWarnOnInsufficientBalance,
@@ -432,7 +434,6 @@ fun SpendWiseRootApp(
                                 categories = categories,
                                 settings = settings,
                                 balanceHealth = balanceHealth,
-                                overallMonthlyBudget = homeState.overallMonthlyBudget,
                                 onSave = { tx ->
                                     viewModel.saveTransaction(tx) { navController.popBackStack() }
                                 },
@@ -448,7 +449,6 @@ fun SpendWiseRootApp(
                                 categories = categories,
                                 settings = settings,
                                 balanceHealth = balanceHealth,
-                                overallMonthlyBudget = homeState.overallMonthlyBudget,
                                 onSave = { tx ->
                                     viewModel.saveTransaction(tx) { navController.popBackStack() }
                                 },
@@ -476,7 +476,6 @@ fun SpendWiseRootApp(
                                     categories = categories,
                                     settings = settings,
                                     balanceHealth = balanceHealth,
-                                    overallMonthlyBudget = homeState.overallMonthlyBudget,
                                     onSave = { tx ->
                                         viewModel.saveTransaction(tx) { navController.popBackStack() }
                                     },

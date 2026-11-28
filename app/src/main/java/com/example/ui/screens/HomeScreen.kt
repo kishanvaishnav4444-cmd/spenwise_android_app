@@ -183,6 +183,11 @@ fun HomeScreen(
             )
         }
 
+        val budgetHitLowMoneyThreshold = state.settings.warnOnInsufficientBalance &&
+            state.settings.lowBalanceThresholdPaise > 0L &&
+            state.overallMonthlyBudget != null &&
+            state.overallMonthlyBudget.remainingPaise <= state.settings.lowBalanceThresholdPaise
+
         if (analytics != null) {
             item(key = "hero_summary") {
                 HeroSummaryCard(
@@ -192,6 +197,7 @@ fun HomeScreen(
                     balanceHealth = state.balanceHealth,
                     todaySpendPaise = state.todaySpendPaise,
                     overallMonthlyBudget = state.overallMonthlyBudget,
+                    budgetHitLowMoneyThreshold = budgetHitLowMoneyThreshold,
                     hideBalances = hideBalances,
                     trimDecimals = trimDecimals,
                     onOpenBudgets = onOpenBudgets,
@@ -212,9 +218,21 @@ fun HomeScreen(
             }
         }
 
-        // Low Money / Insufficient Money Indicator Banner (only when user actually tracks wallet income)
+        // Low Money Threshold Alert for Monthly Budget Remaining
+        if (budgetHitLowMoneyThreshold && state.overallMonthlyBudget != null) {
+            item(key = "low_money_budget_threshold_banner") {
+                LowBudgetMoneyThresholdCard(
+                    budget = state.overallMonthlyBudget,
+                    thresholdPaise = state.settings.lowBalanceThresholdPaise,
+                    hideBalances = hideBalances,
+                    trimDecimals = trimDecimals,
+                    onOpenBudgets = onOpenBudgets
+                )
+            }
+        }
+
+        // Low Money / Insufficient Money Indicator Banner (based strictly on Initial Balance + Income - Expenses)
         if (state.settings.warnOnInsufficientBalance &&
-            state.balanceHealth.totalIncomePaise > 0L &&
             (state.balanceHealth.status == BalanceStatus.LOW || state.balanceHealth.status == BalanceStatus.INSUFFICIENT)
         ) {
             item(key = "balance_alert_banner") {
@@ -582,6 +600,75 @@ private fun BalanceHealthAlertCard(
 }
 
 @Composable
+private fun LowBudgetMoneyThresholdCard(
+    budget: BudgetProgress,
+    thresholdPaise: Long,
+    hideBalances: Boolean,
+    trimDecimals: Boolean,
+    onOpenBudgets: () -> Unit
+) {
+    val semantic = SpendWiseThemeExtras.colors
+    val isExceeded = budget.remainingPaise < 0L
+    val bgColor = if (isExceeded) semantic.expenseContainer else semantic.warningContainer
+    val fgColor = if (isExceeded) semantic.expense else semantic.warning
+    val remText = if (hideBalances) {
+        MASKED_INR
+    } else {
+        MoneyFormatter.formatInr(abs(budget.remainingPaise), trimZeroPaise = trimDecimals)
+    }
+    val threshText = MoneyFormatter.formatInr(thresholdPaise, trimZeroPaise = true)
+    val message = if (isExceeded) {
+        "Your monthly budget is exceeded by $remText — below your $threshText low-money threshold."
+    } else {
+        "Remaining monthly budget is $remText — at or below your $threshText low-money threshold."
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenBudgets)
+            .testTag("home_low_money_budget_threshold_card"),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = bgColor),
+        border = BorderStroke(1.dp, fgColor.copy(alpha = 0.35f))
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = if (isExceeded) Icons.Rounded.ErrorOutline else Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = fgColor,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = if (isExceeded) "Monthly Budget Exceeded" else "Low Money Threshold Reached",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = fgColor,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            FilledTonalButton(
+                onClick = onOpenBudgets,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("low_money_budget_view_button")
+            ) {
+                Text("View Budgets")
+            }
+        }
+    }
+}
+
+@Composable
 private fun HeroSummaryCard(
     periodType: PeriodType,
     totals: PeriodTotals,
@@ -589,6 +676,7 @@ private fun HeroSummaryCard(
     balanceHealth: BalanceHealth,
     todaySpendPaise: Long,
     overallMonthlyBudget: BudgetProgress?,
+    budgetHitLowMoneyThreshold: Boolean,
     hideBalances: Boolean,
     trimDecimals: Boolean,
     onOpenBudgets: () -> Unit,
@@ -603,16 +691,9 @@ private fun HeroSummaryCard(
         )
     )
 
-    // Show Total Remaining Balance (all-time Income - Expenses) as primary hero figure so
-    // it accurately shows total remaining money rather than just negative period expenses.
-    // If no income is recorded yet and a monthly budget is set, show Monthly Budget Remaining.
-    val useBudgetFallback = balanceHealth.totalIncomePaise == 0L && overallMonthlyBudget != null
-    val heroTitle = if (useBudgetFallback) "Remaining Monthly Budget" else "Total Remaining Balance"
-    val heroAmountPaise = if (useBudgetFallback) {
-        overallMonthlyBudget!!.remainingPaise
-    } else {
-        balanceHealth.availableBalancePaise
-    }
+    // Available Balance = Initial Wallet Balance + All Income - All Expenses
+    val heroTitle = "Available Balance"
+    val heroAmountPaise = balanceHealth.availableBalancePaise
 
     Box(
         modifier = Modifier
@@ -637,28 +718,7 @@ private fun HeroSummaryCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (useBudgetFallback) {
-                        val budgetAlert = overallMonthlyBudget?.alertState
-                        if (budgetAlert == BudgetAlertState.WARNING || budgetAlert == BudgetAlertState.EXCEEDED) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (budgetAlert == BudgetAlertState.EXCEEDED) {
-                                    Color(0xFFEF4444).copy(alpha = 0.34f)
-                                } else {
-                                    Color(0xFFF59E0B).copy(alpha = 0.34f)
-                                }
-                            ) {
-                                Text(
-                                    text = if (budgetAlert == BudgetAlertState.EXCEEDED) "Over Budget" else "Low Budget",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    } else if (balanceHealth.totalIncomePaise > 0L &&
-                        (balanceHealth.status == BalanceStatus.LOW || balanceHealth.status == BalanceStatus.INSUFFICIENT)
-                    ) {
+                    if (balanceHealth.status == BalanceStatus.LOW || balanceHealth.status == BalanceStatus.INSUFFICIENT) {
                         val pillBg = if (balanceHealth.status == BalanceStatus.INSUFFICIENT) {
                             Color(0xFFEF4444).copy(alpha = 0.34f)
                         } else {
@@ -675,6 +735,18 @@ private fun HeroSummaryCard(
                         ) {
                             Text(
                                 text = pillText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    } else if (budgetHitLowMoneyThreshold) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFF59E0B).copy(alpha = 0.34f)
+                        ) {
+                            Text(
+                                text = "Low Threshold",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
