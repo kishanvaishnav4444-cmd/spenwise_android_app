@@ -1,0 +1,6 @@
+{
+  "name": "SpendWise",
+  "description": "Offline-first personal expense tracker for daily use in India with INR paise precision, budgets, analytics, CSV export, and JSON backup.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
