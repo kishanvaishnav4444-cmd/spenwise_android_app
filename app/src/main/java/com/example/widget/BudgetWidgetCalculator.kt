@@ -36,7 +36,8 @@ object BudgetWidgetCalculator {
         categoriesById: Map<Long, CategoryEntity> = emptyMap(),
         today: LocalDate = LocalDate.now(),
         zoneId: ZoneId = ZoneId.systemDefault(),
-        warningThresholdPercent: Int = 80
+        warningThresholdPercent: Int = 80,
+        lowBalanceThresholdPaise: Long = 0L
     ): BudgetWidgetState {
         val ym = YearMonth.from(today)
         val monthLabel = DateUtils.formatMonthYear(ym)
@@ -116,12 +117,14 @@ object BudgetWidgetCalculator {
         val progress = allProgress.first { it.budget.categoryId == BudgetEntity.OVERALL_CATEGORY_ID }
         val pctLabel = AnalyticsCalculator.roundPercentOneDecimal(progress.percentageUsed)
         val spentText = MoneyFormatter.formatInr(progress.spentPaise, trimZeroPaise = true)
-        val limitText = MoneyFormatter.formatInr(overallBudget.limitPaise, trimZeroPaise = true)
+        val totalText = MoneyFormatter.formatInr(progress.effectiveTotalPaise, trimZeroPaise = true)
+        val hitLowMoneyThreshold = lowBalanceThresholdPaise > 0L && progress.remainingPaise <= lowBalanceThresholdPaise
 
-        val statusLabel = when (progress.alertState) {
-            BudgetAlertState.EXCEEDED -> "Over Budget ($pctLabel)"
-            BudgetAlertState.WARNING -> "Remaining Budget · $pctLabel used"
-            BudgetAlertState.NORMAL -> "Remaining Budget"
+        val statusLabel = when {
+            progress.alertState == BudgetAlertState.EXCEEDED -> "Over Budget ($pctLabel)"
+            progress.alertState == BudgetAlertState.WARNING -> "Remaining Budget · $pctLabel used"
+            hitLowMoneyThreshold -> "Low Money · Remaining Budget"
+            else -> "Remaining Budget"
         }
 
         val primaryAmount = if (progress.remainingPaise < 0L) {
@@ -131,16 +134,22 @@ object BudgetWidgetCalculator {
         }
 
         val footer = if (progress.alertState == BudgetAlertState.EXCEEDED) {
-            "Exceeded by ${MoneyFormatter.formatInr(abs(progress.remainingPaise), trimZeroPaise = true)} · Limit $limitText"
+            "Exceeded by ${MoneyFormatter.formatInr(abs(progress.remainingPaise), trimZeroPaise = true)} · Limit $totalText"
         } else {
-            "Spent $spentText of $limitText"
+            "Spent $spentText of $totalText"
         }
 
         val effectiveAlertState = when {
             progress.alertState == BudgetAlertState.EXCEEDED -> BudgetAlertState.EXCEEDED
             lowOrExceeded.any { it.alertState == BudgetAlertState.EXCEEDED } -> BudgetAlertState.EXCEEDED
-            progress.alertState == BudgetAlertState.WARNING || lowOrExceeded.isNotEmpty() -> BudgetAlertState.WARNING
+            progress.alertState == BudgetAlertState.WARNING || lowOrExceeded.isNotEmpty() || hitLowMoneyThreshold -> BudgetAlertState.WARNING
             else -> BudgetAlertState.NORMAL
+        }
+
+        val effectiveLowAlertText = lowAlertText ?: if (hitLowMoneyThreshold) {
+            "⚠ Low money: ${MoneyFormatter.formatInr(progress.remainingPaise, trimZeroPaise = true)} left (threshold ${MoneyFormatter.formatInr(lowBalanceThresholdPaise, trimZeroPaise = true)})"
+        } else {
+            null
         }
 
         return BudgetWidgetState(
@@ -151,8 +160,8 @@ object BudgetWidgetCalculator {
             progressPercent = progress.percentageUsed.roundToInt().coerceIn(0, 100),
             hasBudget = true,
             alertState = effectiveAlertState,
-            lowBudgetAlertText = lowAlertText,
-            lowBudgetCount = lowOrExceeded.size
+            lowBudgetAlertText = effectiveLowAlertText,
+            lowBudgetCount = if (lowOrExceeded.isEmpty() && hitLowMoneyThreshold) 1 else lowOrExceeded.size
         )
     }
 

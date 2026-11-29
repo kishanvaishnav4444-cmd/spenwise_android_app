@@ -71,7 +71,8 @@ class BudgetSummaryWidgetProvider : AppWidgetProvider() {
                 categoriesById = categoriesById,
                 today = today,
                 zoneId = zone,
-                warningThresholdPercent = appSettings.budgetWarningPercent
+                warningThresholdPercent = appSettings.budgetWarningPercent,
+                lowBalanceThresholdPaise = if (appSettings.warnOnInsufficientBalance) appSettings.lowBalanceThresholdPaise else 0L
             )
         }
 

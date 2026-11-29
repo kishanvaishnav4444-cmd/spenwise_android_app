@@ -44,20 +44,49 @@ class SpendWiseRepository(
     val settings: Flow<AppSettings> = settingsDataStore.settingsFlow
 
     /**
-     * Reactive Available Balance computed strictly from Initial Wallet Balance + all Income - all Expenses.
+     * Reactive current-month remaining funds computed strictly from Monthly Budget + Month Income - Month Expenses.
      */
-    val balanceHealth: Flow<BalanceHealth> = combine(transactions, settings) { allTxs, appSettings ->
+    val balanceHealth: Flow<BalanceHealth> = combine(transactions, budgets, settings) { allTxs, allBudgets, appSettings ->
+        val zone = ZoneId.systemDefault()
+        val currentYm = YearMonth.now(zone)
+        val monthRange = DateUtils.getPeriodRange(
+            com.example.domain.model.PeriodType.MONTH,
+            currentYm.atDay(1),
+            appSettings.firstDayOfWeek,
+            zone
+        )
+        val monthTxs = allTxs.filter {
+            it.timestampMillis >= monthRange.startMillis && it.timestampMillis < monthRange.endExclusiveMillis
+        }
+        val overallBudgetPaise = allBudgets.firstOrNull {
+            it.year == currentYm.year &&
+                it.month == currentYm.monthValue &&
+                it.categoryId == BudgetEntity.OVERALL_CATEGORY_ID
+        }?.limitPaise
+
         AnalyticsCalculator.calculateBalanceHealth(
-            allTransactions = allTxs,
+            monthTransactions = monthTxs,
             lowBalanceThresholdPaise = appSettings.lowBalanceThresholdPaise,
-            initialBalancePaise = appSettings.initialBalancePaise
+            overallMonthlyBudgetPaise = overallBudgetPaise
         )
     }
 
     suspend fun getAvailableBalancePaise(): Long {
+        val zone = ZoneId.systemDefault()
+        val currentYm = YearMonth.now(zone)
         val appSettings = settingsDataStore.getSnapshot()
-        val totals = AnalyticsCalculator.calculateTotals(transactionDao.getAllSnapshot())
-        return appSettings.initialBalancePaise + totals.incomePaise - totals.expensePaise
+        val monthRange = DateUtils.getPeriodRange(
+            com.example.domain.model.PeriodType.MONTH,
+            currentYm.atDay(1),
+            appSettings.firstDayOfWeek,
+            zone
+        )
+        val monthTxs = transactionDao.getInRangeSnapshot(monthRange.startMillis, monthRange.endExclusiveMillis)
+        val overallBudgetPaise = budgetDao.getForMonthSnapshot(currentYm.year, currentYm.monthValue)
+            .firstOrNull { it.categoryId == BudgetEntity.OVERALL_CATEGORY_ID }
+            ?.limitPaise ?: 0L
+        val totals = AnalyticsCalculator.calculateTotals(monthTxs)
+        return overallBudgetPaise + totals.incomePaise - totals.expensePaise
     }
 
     fun observeTransactionById(id: Long): Flow<TransactionEntity?> = transactionDao.observeById(id)
@@ -184,8 +213,10 @@ class SpendWiseRepository(
     suspend fun setDateFormat(format: DateFormatOption) = settingsDataStore.setDateFormat(format)
     suspend fun setFirstDayOfWeek(option: FirstDayOfWeekOption) = settingsDataStore.setFirstDayOfWeek(option)
     suspend fun setBiometricLockEnabled(enabled: Boolean) = settingsDataStore.setBiometricLockEnabled(enabled)
-    suspend fun setInitialBalancePaise(paise: Long) = settingsDataStore.setInitialBalancePaise(paise)
-    suspend fun setLowBalanceThresholdPaise(paise: Long) = settingsDataStore.setLowBalanceThresholdPaise(paise)
+    suspend fun setLowBalanceThresholdPaise(paise: Long) {
+        settingsDataStore.setLowBalanceThresholdPaise(paise)
+        onLedgerDataChanged()
+    }
     suspend fun setBudgetWarningPercent(percent: Int) {
         settingsDataStore.setBudgetWarningPercent(percent)
         onLedgerDataChanged()
@@ -252,6 +283,7 @@ class SpendWiseRepository(
     private data class PdfBudgetContext(
         val overallBudgetPaise: Long?,
         val budgetPeriodLabel: String?,
+        val budgetIncomePaise: Long?,
         val budgetSpentPaise: Long?
     )
 
@@ -262,7 +294,7 @@ class SpendWiseRepository(
         zoneId: ZoneId
     ): PdfBudgetContext {
         val overallBudgets = allBudgets.filter { it.categoryId == BudgetEntity.OVERALL_CATEGORY_ID }
-        if (overallBudgets.isEmpty()) return PdfBudgetContext(null, null, null)
+        if (overallBudgets.isEmpty()) return PdfBudgetContext(null, null, null, null)
 
         val matched = if (targetMonths.isNotEmpty()) {
             val targetSet = targetMonths.toSet()
@@ -279,17 +311,18 @@ class SpendWiseRepository(
                 listOfNotNull(current ?: overallBudgets.maxByOrNull { it.year * 12 + it.month })
             }
         }
-        if (chosen.isEmpty()) return PdfBudgetContext(null, null, null)
+        if (chosen.isEmpty()) return PdfBudgetContext(null, null, null, null)
 
         val chosenYmSet = chosen.map { YearMonth.of(it.year, it.month) }.toSet()
         val limitSum = chosen.sumOf { it.limitPaise }
-        val spentSum = allTransactions
-            .asSequence()
-            .filter { tx ->
-                tx.type == TransactionType.EXPENSE &&
-                    YearMonth.from(DateUtils.toLocalDate(tx.timestampMillis, zoneId)) in chosenYmSet
+        var incomeSum = 0L
+        var spentSum = 0L
+        for (tx in allTransactions) {
+            if (YearMonth.from(DateUtils.toLocalDate(tx.timestampMillis, zoneId)) in chosenYmSet) {
+                if (tx.type == TransactionType.INCOME) incomeSum += tx.amountPaise
+                else spentSum += tx.amountPaise
             }
-            .sumOf { it.amountPaise }
+        }
 
         val label = if (chosen.size == 1) {
             val b = chosen.first()
@@ -300,6 +333,7 @@ class SpendWiseRepository(
         return PdfBudgetContext(
             overallBudgetPaise = limitSum,
             budgetPeriodLabel = label,
+            budgetIncomePaise = incomeSum,
             budgetSpentPaise = spentSum
         )
     }
@@ -322,10 +356,6 @@ class SpendWiseRepository(
         val periodUnfilteredIncome = allInRange
             .filter { it.type == TransactionType.INCOME }
             .sumOf { it.amountPaise }
-
-        val walletIncome = allTransactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPaise }
-        val walletExpense = allTransactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPaise }
-        val walletBalance = settings.initialBalancePaise + walletIncome - walletExpense
 
         val targetMonths = if (startMillis > 0L && endExclusiveMillis < Long.MAX_VALUE) {
             val startYm = YearMonth.from(DateUtils.toLocalDate(startMillis, zoneId))
@@ -357,11 +387,9 @@ class SpendWiseRepository(
             zoneId = zoneId,
             overallBudgetPaise = budgetCtx.overallBudgetPaise,
             budgetPeriodLabel = budgetCtx.budgetPeriodLabel,
+            budgetIncomePaise = budgetCtx.budgetIncomePaise,
             budgetSpentPaise = budgetCtx.budgetSpentPaise,
             periodUnfilteredIncomePaise = periodUnfilteredIncome,
-            initialBalancePaise = settings.initialBalancePaise,
-            walletTotalIncomePaise = walletIncome,
-            walletAvailableBalancePaise = walletBalance,
             isSingleReceipt = false
         )
     }
@@ -379,10 +407,6 @@ class SpendWiseRepository(
         val allTransactions = transactionDao.getAllSnapshot()
         val allBudgets = budgetDao.getAllSnapshot()
 
-        val walletIncome = allTransactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountPaise }
-        val walletExpense = allTransactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPaise }
-        val walletBalance = settings.initialBalancePaise + walletIncome - walletExpense
-
         val uniqueMonths = transactions
             .map { YearMonth.from(DateUtils.toLocalDate(it.timestampMillis, zoneId)) }
             .distinct()
@@ -398,11 +422,9 @@ class SpendWiseRepository(
             zoneId = zoneId,
             overallBudgetPaise = budgetCtx.overallBudgetPaise,
             budgetPeriodLabel = budgetCtx.budgetPeriodLabel,
+            budgetIncomePaise = budgetCtx.budgetIncomePaise,
             budgetSpentPaise = budgetCtx.budgetSpentPaise,
             periodUnfilteredIncomePaise = null,
-            initialBalancePaise = settings.initialBalancePaise,
-            walletTotalIncomePaise = walletIncome,
-            walletAvailableBalancePaise = walletBalance,
             isSingleReceipt = isSingleReceipt
         )
     }

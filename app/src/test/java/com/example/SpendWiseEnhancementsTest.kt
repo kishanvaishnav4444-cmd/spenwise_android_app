@@ -167,10 +167,11 @@ class SpendWiseEnhancementsTest {
     }
 
     @Test
-    fun `pdf bill uses monthly budget for total and remaining balance when no income is recorded`() {
+    fun `pdf bill uses monthly budget plus income minus expenses for totals and remaining balance`() {
         val food = CategoryEntity(1L, "Food", TransactionType.EXPENSE, "restaurant", 0xFFE06D3B, true, 0)
-        val cats = mapOf(1L to food)
-        val tx = TransactionEntity(
+        val salary = CategoryEntity(2L, "Bonus", TransactionType.INCOME, "account_balance_wallet", 0xFF0F7B53, true, 1)
+        val cats = mapOf(1L to food, 2L to salary)
+        val expenseTx = TransactionEntity(
             id = 1L,
             type = TransactionType.EXPENSE,
             amountPaise = 4_000L, // ₹40.00
@@ -180,28 +181,53 @@ class SpendWiseEnhancementsTest {
             paymentMethod = PaymentMethod.UPI
         )
 
-        val bill = PdfBillExporter.buildBillData(
-            transactions = listOf(tx),
+        val billNoIncome = PdfBillExporter.buildBillData(
+            transactions = listOf(expenseTx),
             categoriesById = cats,
             periodLabel = "01/11/2026 – 28/11/2026",
             overallBudgetPaise = 200_000L, // ₹2,000.00
             budgetPeriodLabel = "Nov 2026",
+            budgetIncomePaise = 0L,
             budgetSpentPaise = 4_000L,
-            walletTotalIncomePaise = 0L,
-            walletAvailableBalancePaise = -4_000L,
             zoneId = istZone
         )
 
-        assertEquals("MONTHLY BUDGET", bill.primaryFundsLabel)
-        assertEquals(200_000L, bill.primaryFundsPaise)
-        assertEquals(4_000L, bill.totalExpensePaise)
-        assertEquals("REMAINING BALANCE", bill.remainingLabel)
-        assertEquals(196_000L, bill.remainingAmountPaise) // ₹1,960.00
-        assertEquals(196_000L, bill.budgetRemainingPaise)
+        assertEquals("MONTHLY BUDGET", billNoIncome.primaryFundsLabel)
+        assertEquals(200_000L, billNoIncome.primaryFundsPaise)
+        assertEquals(4_000L, billNoIncome.totalExpensePaise)
+        assertEquals("REMAINING BALANCE", billNoIncome.remainingLabel)
+        assertEquals(196_000L, billNoIncome.remainingAmountPaise) // ₹1,960.00
+        assertEquals(196_000L, billNoIncome.budgetRemainingPaise)
+
+        val incomeTx = TransactionEntity(
+            id = 2L,
+            type = TransactionType.INCOME,
+            amountPaise = 50_000L, // ₹500.00 added to budget
+            categoryId = 2L,
+            description = "Cashback",
+            timestampMillis = DateUtils.toEpochMillis(LocalDate.of(2026, 11, 28), LocalTime.of(12, 0), istZone),
+            paymentMethod = PaymentMethod.UPI
+        )
+        val billWithIncome = PdfBillExporter.buildBillData(
+            transactions = listOf(expenseTx, incomeTx),
+            categoriesById = cats,
+            periodLabel = "01/11/2026 – 28/11/2026",
+            overallBudgetPaise = 200_000L, // ₹2,000.00
+            budgetPeriodLabel = "Nov 2026",
+            budgetIncomePaise = 50_000L,
+            budgetSpentPaise = 4_000L,
+            zoneId = istZone
+        )
+
+        assertEquals("BUDGET + INCOME", billWithIncome.primaryFundsLabel)
+        assertEquals(250_000L, billWithIncome.primaryFundsPaise) // ₹2,500.00
+        assertEquals(4_000L, billWithIncome.totalExpensePaise)
+        assertEquals(246_000L, billWithIncome.remainingAmountPaise) // ₹2,460.00
+        assertEquals(246_000L, billWithIncome.budgetRemainingPaise)
     }
 
     @Test
-    fun `available balance sums initial wallet balance plus all income minus all expenses`() {
+    fun `unified monthly balance sums monthly budget plus month income minus month expenses`() {
         val txs = listOf(
             TransactionEntity(
                 id = 1L,
@@ -224,19 +250,20 @@ class SpendWiseEnhancementsTest {
         )
 
         val health = AnalyticsCalculator.calculateBalanceHealth(
-            allTransactions = txs,
+            monthTransactions = txs,
             lowBalanceThresholdPaise = 200_000L,
-            initialBalancePaise = 1_000_000L // ₹10,000 initial wallet seed
+            overallMonthlyBudgetPaise = 1_000_000L // ₹10,000 monthly budget
         )
 
-        assertEquals(1_000_000L, health.initialBalancePaise)
+        assertTrue(health.hasMonthlyBudget)
+        assertEquals(1_000_000L, health.monthlyBudgetPaise)
         assertEquals(500_000L, health.totalIncomePaise)
         assertEquals(120_000L, health.totalExpensePaise)
         assertEquals(1_380_000L, health.availableBalancePaise) // ₹10,000 + ₹5,000 - ₹1,200 = ₹13,800
         assertEquals(com.example.domain.model.BalanceStatus.HEALTHY, health.status)
 
         val lowHealth = AnalyticsCalculator.calculateBalanceHealth(
-            allTransactions = listOf(
+            monthTransactions = listOf(
                 TransactionEntity(
                     id = 3L,
                     type = TransactionType.EXPENSE,
@@ -248,7 +275,7 @@ class SpendWiseEnhancementsTest {
                 )
             ),
             lowBalanceThresholdPaise = 200_000L, // ₹2,000 threshold
-            initialBalancePaise = 1_000_000L // ₹10,000 initial -> ₹1,500 left (LOW)
+            overallMonthlyBudgetPaise = 1_000_000L // ₹10,000 budget -> ₹1,500 left (LOW)
         )
         assertEquals(150_000L, lowHealth.availableBalancePaise)
         assertEquals(com.example.domain.model.BalanceStatus.LOW, lowHealth.status)

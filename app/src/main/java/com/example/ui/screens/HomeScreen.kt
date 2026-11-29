@@ -10,11 +10,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -51,9 +59,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.domain.analytics.AnalyticsCalculator
 import com.example.domain.analytics.BudgetAlertState
@@ -90,12 +100,12 @@ fun HomeScreen(
     onResetPeriod: () -> Unit,
     onToggleHideBalances: (Boolean) -> Unit,
     onAddTransactionClick: () -> Unit,
-    onAddIncomeClick: () -> Unit,
     onTransactionClick: (Long) -> Unit,
     onSeeAllTransactions: () -> Unit,
     onSeeRangeInTransactions: (Long, Long) -> Unit,
     onOpenBudgets: () -> Unit,
     onCategoryDrilldown: (Long, Long, Long) -> Unit,
+    bottomContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
     val analytics = state.analytics
@@ -105,11 +115,20 @@ fun HomeScreen(
     val trimDecimals = !state.settings.showDecimals
     var showCustomRangeDialog by remember { mutableStateOf(false) }
 
+    val layoutDirection = LocalLayoutDirection.current
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val horizontalSafe = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).asPaddingValues()
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .testTag("home_screen_list"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp + horizontalSafe.calculateStartPadding(layoutDirection),
+            end = 16.dp + horizontalSafe.calculateEndPadding(layoutDirection),
+            top = statusBarTop + 12.dp,
+            bottom = bottomContentPadding + 88.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item(key = "header") {
@@ -183,11 +202,6 @@ fun HomeScreen(
             )
         }
 
-        val budgetHitLowMoneyThreshold = state.settings.warnOnInsufficientBalance &&
-            state.settings.lowBalanceThresholdPaise > 0L &&
-            state.overallMonthlyBudget != null &&
-            state.overallMonthlyBudget.remainingPaise <= state.settings.lowBalanceThresholdPaise
-
         if (analytics != null) {
             item(key = "hero_summary") {
                 HeroSummaryCard(
@@ -197,16 +211,14 @@ fun HomeScreen(
                     balanceHealth = state.balanceHealth,
                     todaySpendPaise = state.todaySpendPaise,
                     overallMonthlyBudget = state.overallMonthlyBudget,
-                    budgetHitLowMoneyThreshold = budgetHitLowMoneyThreshold,
                     hideBalances = hideBalances,
                     trimDecimals = trimDecimals,
-                    onOpenBudgets = onOpenBudgets,
-                    onAddIncomeClick = onAddIncomeClick
+                    onOpenBudgets = onOpenBudgets
                 )
             }
         }
 
-        // Low / Exceeded Budgets Watch Card (replaces the old Today's Spend & Monthly Budget boxes)
+        // Low / Exceeded Budgets Watch Card
         if (state.lowOrExceededBudgets.isNotEmpty()) {
             item(key = "low_budgets_watch") {
                 LowBudgetsAlertCard(
@@ -218,20 +230,7 @@ fun HomeScreen(
             }
         }
 
-        // Low Money Threshold Alert for Monthly Budget Remaining
-        if (budgetHitLowMoneyThreshold && state.overallMonthlyBudget != null) {
-            item(key = "low_money_budget_threshold_banner") {
-                LowBudgetMoneyThresholdCard(
-                    budget = state.overallMonthlyBudget,
-                    thresholdPaise = state.settings.lowBalanceThresholdPaise,
-                    hideBalances = hideBalances,
-                    trimDecimals = trimDecimals,
-                    onOpenBudgets = onOpenBudgets
-                )
-            }
-        }
-
-        // Low Money / Insufficient Money Indicator Banner (based strictly on Initial Balance + Income - Expenses)
+        // Low Money / Insufficient Money Indicator Banner (Monthly Budget + Income - Expenses)
         if (state.settings.warnOnInsufficientBalance &&
             (state.balanceHealth.status == BalanceStatus.LOW || state.balanceHealth.status == BalanceStatus.INSUFFICIENT)
         ) {
@@ -240,7 +239,7 @@ fun HomeScreen(
                     health = state.balanceHealth,
                     hideBalances = hideBalances,
                     trimDecimals = trimDecimals,
-                    onAddIncomeClick = onAddIncomeClick
+                    onOpenBudgets = onOpenBudgets
                 )
             }
         }
@@ -532,30 +531,40 @@ private fun BalanceHealthAlertCard(
     health: BalanceHealth,
     hideBalances: Boolean,
     trimDecimals: Boolean,
-    onAddIncomeClick: () -> Unit
+    onOpenBudgets: () -> Unit
 ) {
     val semantic = SpendWiseThemeExtras.colors
     val isInsufficient = health.status == BalanceStatus.INSUFFICIENT
     val bgColor = if (isInsufficient) semantic.expenseContainer else semantic.warningContainer
     val fgColor = if (isInsufficient) semantic.expense else semantic.warning
 
-    val title = if (isInsufficient) "Insufficient Money" else "Low Money Indicator"
+    val title = if (isInsufficient) {
+        if (health.hasMonthlyBudget) "Monthly Budget Exhausted" else "Insufficient Monthly Balance"
+    } else {
+        "Low Money Indicator"
+    }
     val availText = if (hideBalances) MASKED_INR else MoneyFormatter.formatInr(health.availableBalancePaise, trimZeroPaise = trimDecimals)
     val thresholdText = MoneyFormatter.formatInr(health.lowBalanceThresholdPaise, trimZeroPaise = true)
 
     val message = if (isInsufficient) {
         if (health.availableBalancePaise < 0L) {
-            "Your total expenses exceed recorded income by ${if (hideBalances) MASKED_INR else MoneyFormatter.formatInr(abs(health.availableBalancePaise), trimZeroPaise = trimDecimals)}. Record income to keep your balance accurate."
+            val overAmt = if (hideBalances) MASKED_INR else MoneyFormatter.formatInr(abs(health.availableBalancePaise), trimZeroPaise = trimDecimals)
+            if (health.hasMonthlyBudget) {
+                "Your spending this month exceeds your monthly budget by $overAmt. Adjust your budget in Budgets or add income."
+            } else {
+                "Your expenses exceed recorded funds by $overAmt. Set your monthly budget in Budgets."
+            }
         } else {
-            "Your available balance has reached ₹0. Add income before logging further expenses."
+            "Your remaining monthly budget has reached ₹0. Adjust your budget in Budgets before adding more expenses."
         }
     } else {
-        "Available balance is $availText — at or below your $thresholdText low-money alert threshold."
+        "Remaining monthly budget is $availText — at or below your $thresholdText low-money threshold."
     }
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onOpenBudgets)
             .testTag(if (isInsufficient) "home_insufficient_money_card" else "home_low_money_card"),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = bgColor),
@@ -587,82 +596,13 @@ private fun BalanceHealthAlertCard(
             )
             Spacer(modifier = Modifier.height(10.dp))
             FilledTonalButton(
-                onClick = onAddIncomeClick,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.testTag("balance_alert_add_income_button")
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Add Income")
-            }
-        }
-    }
-}
-
-@Composable
-private fun LowBudgetMoneyThresholdCard(
-    budget: BudgetProgress,
-    thresholdPaise: Long,
-    hideBalances: Boolean,
-    trimDecimals: Boolean,
-    onOpenBudgets: () -> Unit
-) {
-    val semantic = SpendWiseThemeExtras.colors
-    val isExceeded = budget.remainingPaise < 0L
-    val bgColor = if (isExceeded) semantic.expenseContainer else semantic.warningContainer
-    val fgColor = if (isExceeded) semantic.expense else semantic.warning
-    val remText = if (hideBalances) {
-        MASKED_INR
-    } else {
-        MoneyFormatter.formatInr(abs(budget.remainingPaise), trimZeroPaise = trimDecimals)
-    }
-    val threshText = MoneyFormatter.formatInr(thresholdPaise, trimZeroPaise = true)
-    val message = if (isExceeded) {
-        "Your monthly budget is exceeded by $remText — below your $threshText low-money threshold."
-    } else {
-        "Remaining monthly budget is $remText — at or below your $threshText low-money threshold."
-    }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpenBudgets)
-            .testTag("home_low_money_budget_threshold_card"),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = bgColor),
-        border = BorderStroke(1.dp, fgColor.copy(alpha = 0.35f))
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = if (isExceeded) Icons.Rounded.ErrorOutline else Icons.Rounded.WarningAmber,
-                    contentDescription = null,
-                    tint = fgColor,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text(
-                    text = if (isExceeded) "Monthly Budget Exceeded" else "Low Money Threshold Reached",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = fgColor,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            FilledTonalButton(
                 onClick = onOpenBudgets,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.testTag("low_money_budget_view_button")
+                modifier = Modifier.testTag("balance_alert_open_budgets_button")
             ) {
-                Text("View Budgets")
+                Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (health.hasMonthlyBudget) "Open Budgets" else "Set Monthly Budget")
             }
         }
     }
@@ -676,11 +616,9 @@ private fun HeroSummaryCard(
     balanceHealth: BalanceHealth,
     todaySpendPaise: Long,
     overallMonthlyBudget: BudgetProgress?,
-    budgetHitLowMoneyThreshold: Boolean,
     hideBalances: Boolean,
     trimDecimals: Boolean,
-    onOpenBudgets: () -> Unit,
-    onAddIncomeClick: () -> Unit
+    onOpenBudgets: () -> Unit
 ) {
     val semantic = SpendWiseThemeExtras.colors
     val gradient = Brush.linearGradient(
@@ -691,8 +629,8 @@ private fun HeroSummaryCard(
         )
     )
 
-    // Available Balance = Initial Wallet Balance + All Income - All Expenses
-    val heroTitle = "Available Balance"
+    // Unified Monthly Balance = Overall Monthly Budget + This Month's Income - This Month's Expenses
+    val heroTitle = if (balanceHealth.hasMonthlyBudget) "Remaining Monthly Budget" else "Monthly Balance"
     val heroAmountPaise = balanceHealth.availableBalancePaise
 
     Box(
@@ -725,9 +663,9 @@ private fun HeroSummaryCard(
                             Color(0xFFF59E0B).copy(alpha = 0.34f)
                         }
                         val pillText = if (balanceHealth.status == BalanceStatus.INSUFFICIENT) {
-                            "Insufficient"
+                            if (balanceHealth.availableBalancePaise < 0L) "Over Budget" else "Exhausted"
                         } else {
-                            "Low Balance"
+                            "Low Money"
                         }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -740,40 +678,28 @@ private fun HeroSummaryCard(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
-                    } else if (budgetHitLowMoneyThreshold) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color(0xFFF59E0B).copy(alpha = 0.34f)
-                        ) {
-                            Text(
-                                text = "Low Threshold",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
                     }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = Color.White.copy(alpha = 0.20f),
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onAddIncomeClick)
-                            .testTag("home_add_balance_pill")
+                            .clickable(onClick = onOpenBudgets)
+                            .testTag("home_budget_action_pill")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Add,
+                                imageVector = if (balanceHealth.hasMonthlyBudget) Icons.Rounded.AccountBalanceWallet else Icons.Rounded.Add,
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
-                                text = "Add Balance",
+                                text = if (balanceHealth.hasMonthlyBudget) "Edit Budget" else "Set Budget",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White
@@ -794,18 +720,27 @@ private fun HeroSummaryCard(
                 modifier = Modifier.testTag("home_savings_amount")
             )
 
-            // Period net savings subtitle
+            // Monthly budget breakdown subtitle
             Spacer(modifier = Modifier.height(4.dp))
-            val periodNetText = if (hideBalances) {
-                MASKED_INR
-            } else {
-                MoneyFormatter.formatInr(totals.savingsPaise, showPlusSign = totals.savingsPaise > 0L, trimZeroPaise = trimDecimals)
+            val subtitleText = when {
+                hideBalances -> "Monthly budget summary hidden in privacy mode"
+                balanceHealth.hasMonthlyBudget && balanceHealth.totalIncomePaise > 0L -> {
+                    val bText = MoneyFormatter.formatInr(balanceHealth.monthlyBudgetPaise, trimZeroPaise = trimDecimals)
+                    val iText = MoneyFormatter.formatInr(balanceHealth.totalIncomePaise, trimZeroPaise = trimDecimals)
+                    val eText = MoneyFormatter.formatInr(balanceHealth.totalExpensePaise, trimZeroPaise = trimDecimals)
+                    "Budget $bText + Income $iText − Spent $eText"
+                }
+                balanceHealth.hasMonthlyBudget -> {
+                    val bText = MoneyFormatter.formatInr(balanceHealth.monthlyBudgetPaise, trimZeroPaise = trimDecimals)
+                    val eText = MoneyFormatter.formatInr(balanceHealth.totalExpensePaise, trimZeroPaise = trimDecimals)
+                    "Budget $bText · Spent this month: $eText"
+                }
+                else -> "Set your monthly budget in Budgets to track remaining funds"
             }
-            val savedSuffix = totals.savingsPercentage?.let { " · ${AnalyticsCalculator.roundPercentOneDecimal(it)} saved" } ?: ""
             Text(
-                text = "Period net savings: $periodNetText$savedSuffix",
+                text = subtitleText,
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.82f)
+                color = Color.White.copy(alpha = 0.84f)
             )
 
             Spacer(modifier = Modifier.height(14.dp))

@@ -76,7 +76,7 @@ data class HomeUiState(
     val customStartDate: LocalDate = LocalDate.now().minusDays(29),
     val customEndDate: LocalDate = LocalDate.now(),
     val analytics: AnalyticsSnapshot? = null,
-    val balanceHealth: BalanceHealth = BalanceHealth(0L, 0L, 0L, AppSettings.DEFAULT_LOW_BALANCE_THRESHOLD_PAISE, BalanceStatus.NO_DATA),
+    val balanceHealth: BalanceHealth = BalanceHealth(),
     val todaySpendPaise: Long = 0L,
     val overallMonthlyBudget: BudgetProgress? = null,
     val lowOrExceededBudgets: List<BudgetProgress> = emptyList(),
@@ -164,7 +164,7 @@ class SpendWiseViewModel(
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5_000),
-            BalanceHealth(0L, 0L, 0L, AppSettings.DEFAULT_LOW_BALANCE_THRESHOLD_PAISE, BalanceStatus.NO_DATA)
+            BalanceHealth()
         )
 
     val homeState: StateFlow<HomeUiState> = combine(
@@ -189,12 +189,6 @@ class SpendWiseViewModel(
             customStartDate = period.customStartDate,
             customEndDate = period.customEndDate
         )
-        val health = AnalyticsCalculator.calculateBalanceHealth(
-            allTransactions = allTxs,
-            lowBalanceThresholdPaise = appSettings.lowBalanceThresholdPaise,
-            initialBalancePaise = appSettings.initialBalancePaise
-        )
-
         val todayStart = DateUtils.startOfDayMillis(today, zone)
         val todayEnd = DateUtils.endOfDayExclusiveMillis(today, zone)
         val todaySpend = allTxs
@@ -202,7 +196,7 @@ class SpendWiseViewModel(
             .filter { it.type == TransactionType.EXPENSE && it.timestampMillis >= todayStart && it.timestampMillis < todayEnd }
             .sumOf { it.amountPaise }
 
-        // Always evaluate current-month budgets for the home Budget Watch & Hero summary
+        // Evaluate current-month budgets and unified monthly balance (Monthly Budget + Income - Expenses)
         val currentYm = YearMonth.from(today)
         val currentMonthRange = DateUtils.getPeriodRange(PeriodType.MONTH, currentYm.atDay(1), appSettings.firstDayOfWeek, zone)
         val currentMonthTxs = allTxs.filter {
@@ -223,6 +217,11 @@ class SpendWiseViewModel(
         val overallBudgetProgress = allBudgetProgress.firstOrNull {
             it.budget.categoryId == BudgetEntity.OVERALL_CATEGORY_ID
         }
+        val health = AnalyticsCalculator.calculateBalanceHealth(
+            monthTransactions = currentMonthTxs,
+            lowBalanceThresholdPaise = appSettings.lowBalanceThresholdPaise,
+            overallMonthlyBudgetPaise = overallBudgetProgress?.budget?.limitPaise
+        )
         val lowOrExceeded = allBudgetProgress
             .filter { it.alertState == BudgetAlertState.WARNING || it.alertState == BudgetAlertState.EXCEEDED }
             .sortedByDescending { it.percentageUsed }
@@ -647,13 +646,6 @@ class SpendWiseViewModel(
                     if (enabled) "App lock enabled" else "App lock disabled"
                 )
             )
-        }
-    }
-
-    fun setInitialBalancePaise(paise: Long) {
-        viewModelScope.launch {
-            repository.setInitialBalancePaise(paise)
-            _uiEvents.emit(UiEvent.ShowSnackbar("Initial wallet balance updated"))
         }
     }
 

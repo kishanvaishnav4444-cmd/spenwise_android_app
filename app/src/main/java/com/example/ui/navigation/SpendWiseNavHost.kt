@@ -15,15 +15,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
@@ -159,7 +160,8 @@ fun SpendWiseRootApp(
     val transactionsState by viewModel.transactionsState.collectAsStateWithLifecycle()
     val analyticsState by viewModel.analyticsState.collectAsStateWithLifecycle()
     val budgetsState by viewModel.budgetsState.collectAsStateWithLifecycle()
-    val balanceHealth by viewModel.balanceHealth.collectAsStateWithLifecycle()
+    val budgets by viewModel.budgets.collectAsStateWithLifecycle()
+    val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val dbStats by viewModel.dbStats.collectAsStateWithLifecycle()
@@ -219,10 +221,10 @@ fun SpendWiseRootApp(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
 
-        // Use WindowInsets.systemBars (NOT safeDrawing) so opening the keyboard never creates a
-        // huge blank section above the keyboard or pushes the bottom navigation bar up.
+        // Zero outer contentWindowInsets so screens draw true edge-to-edge behind transparent
+        // status and navigation bars, while avoiding any keyboard blank-gap regression.
         Scaffold(
-            contentWindowInsets = WindowInsets.systemBars,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 if (isMainTab && !useNavigationRail) {
                     Column {
@@ -272,7 +274,9 @@ fun SpendWiseRootApp(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                         shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier.testTag("global_add_transaction_fab")
+                        modifier = Modifier
+                            .then(if (useNavigationRail) Modifier.navigationBarsPadding() else Modifier)
+                            .testTag("global_add_transaction_fab")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
@@ -282,12 +286,14 @@ fun SpendWiseRootApp(
                 }
             }
         ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .consumeWindowInsets(innerPadding)
-            ) {
+            val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val tabBottomContentPadding = if (isMainTab && !useNavigationRail) {
+                innerPadding.calculateBottomPadding()
+            } else {
+                navBarBottomPadding
+            }
+
+            Row(modifier = Modifier.fillMaxSize()) {
                 if (isMainTab && useNavigationRail) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                         mainTabs.forEach { tab ->
@@ -329,7 +335,6 @@ fun SpendWiseRootApp(
                                 onResetPeriod = viewModel::resetHomeToToday,
                                 onToggleHideBalances = viewModel::setHideBalances,
                                 onAddTransactionClick = { navController.navigate(SpendWiseRoutes.ADD_TRANSACTION) },
-                                onAddIncomeClick = { navController.navigate(SpendWiseRoutes.ADD_INCOME) },
                                 onTransactionClick = { id -> navController.navigate(SpendWiseRoutes.transactionDetail(id)) },
                                 onSeeAllTransactions = { navigateToMainTab(SpendWiseRoutes.TRANSACTIONS) },
                                 onSeeRangeInTransactions = { startMillis, endExclusiveMillis ->
@@ -340,7 +345,8 @@ fun SpendWiseRootApp(
                                 onCategoryDrilldown = { catId, start, end ->
                                     viewModel.applyCategoryDrilldownFilter(catId, start, end)
                                     navigateToMainTab(SpendWiseRoutes.TRANSACTIONS)
-                                }
+                                },
+                                bottomContentPadding = tabBottomContentPadding
                             )
                         }
 
@@ -356,7 +362,8 @@ fun SpendWiseRootApp(
                                 onAddTransactionClick = { navController.navigate(SpendWiseRoutes.ADD_TRANSACTION) },
                                 onExportFilteredCsv = { viewModel.generateCsvForCurrentFiltered(includeSummaryRow = true) },
                                 onBuildFilteredPdfBill = { viewModel.buildPdfBillForCurrentFiltered() },
-                                onShowMessage = { msg -> viewModel.showMessage(msg) }
+                                onShowMessage = { msg -> viewModel.showMessage(msg) },
+                                bottomContentPadding = tabBottomContentPadding
                             )
                         }
 
@@ -371,7 +378,8 @@ fun SpendWiseRootApp(
                                     viewModel.applyCategoryDrilldownFilter(catId, start, end)
                                     navigateToMainTab(SpendWiseRoutes.TRANSACTIONS)
                                 },
-                                onAddTransactionClick = { navController.navigate(SpendWiseRoutes.ADD_TRANSACTION) }
+                                onAddTransactionClick = { navController.navigate(SpendWiseRoutes.ADD_TRANSACTION) },
+                                bottomContentPadding = tabBottomContentPadding
                             )
                         }
 
@@ -382,14 +390,14 @@ fun SpendWiseRootApp(
                                 onResetMonth = viewModel::resetBudgetToCurrentMonth,
                                 onSaveBudget = viewModel::saveBudget,
                                 onDeleteBudget = viewModel::deleteBudget,
-                                onCopyLastMonth = viewModel::copyLastMonthBudgets
+                                onCopyLastMonth = viewModel::copyLastMonthBudgets,
+                                bottomContentPadding = tabBottomContentPadding
                             )
                         }
 
                         composable(SpendWiseRoutes.SETTINGS) {
                             SettingsScreen(
                                 settings = settings,
-                                balanceHealth = balanceHealth,
                                 canUseBiometricLock = canUseBiometricLock,
                                 onThemeModeChange = viewModel::setThemeMode,
                                 onThemePaletteChange = viewModel::setThemePalette,
@@ -397,7 +405,6 @@ fun SpendWiseRootApp(
                                 onDateFormatChange = viewModel::setDateFormat,
                                 onFirstDayChange = viewModel::setFirstDayOfWeek,
                                 onBiometricToggle = viewModel::setBiometricLockEnabled,
-                                onInitialBalanceChange = viewModel::setInitialBalancePaise,
                                 onLowBalanceThresholdChange = viewModel::setLowBalanceThresholdPaise,
                                 onBudgetWarningPercentChange = viewModel::setBudgetWarningPercent,
                                 onWarnInsufficientToggle = viewModel::setWarnOnInsufficientBalance,
@@ -424,7 +431,8 @@ fun SpendWiseRootApp(
                                 onParseBackup = viewModel::parseBackupJson,
                                 onConfirmRestore = { data -> viewModel.restoreBackup(data) },
                                 onDeleteAllData = { viewModel.deleteAllData() },
-                                onShowMessage = { msg -> viewModel.showMessage(msg) }
+                                onShowMessage = { msg -> viewModel.showMessage(msg) },
+                                bottomContentPadding = tabBottomContentPadding
                             )
                         }
 
@@ -433,10 +441,12 @@ fun SpendWiseRootApp(
                                 existingTransaction = null,
                                 categories = categories,
                                 settings = settings,
-                                balanceHealth = balanceHealth,
+                                budgets = budgets,
+                                transactions = transactions,
                                 onSave = { tx ->
                                     viewModel.saveTransaction(tx) { navController.popBackStack() }
                                 },
+                                onOpenBudgets = { navigateToMainTab(SpendWiseRoutes.BUDGETS) },
                                 onManageCategories = { navController.navigate(SpendWiseRoutes.CATEGORIES) },
                                 onBack = { navController.popBackStack() }
                             )
@@ -448,10 +458,12 @@ fun SpendWiseRootApp(
                                 initialTypeOverride = TransactionType.INCOME,
                                 categories = categories,
                                 settings = settings,
-                                balanceHealth = balanceHealth,
+                                budgets = budgets,
+                                transactions = transactions,
                                 onSave = { tx ->
                                     viewModel.saveTransaction(tx) { navController.popBackStack() }
                                 },
+                                onOpenBudgets = { navigateToMainTab(SpendWiseRoutes.BUDGETS) },
                                 onManageCategories = { navController.navigate(SpendWiseRoutes.CATEGORIES) },
                                 onBack = { navController.popBackStack() }
                             )
@@ -475,7 +487,8 @@ fun SpendWiseRootApp(
                                     existingTransaction = loaded,
                                     categories = categories,
                                     settings = settings,
-                                    balanceHealth = balanceHealth,
+                                    budgets = budgets,
+                                    transactions = transactions,
                                     onSave = { tx ->
                                         viewModel.saveTransaction(tx) { navController.popBackStack() }
                                     },
@@ -484,6 +497,7 @@ fun SpendWiseRootApp(
                                             navController.popBackStack(SpendWiseRoutes.TRANSACTIONS, inclusive = false)
                                         }
                                     },
+                                    onOpenBudgets = { navigateToMainTab(SpendWiseRoutes.BUDGETS) },
                                     onManageCategories = { navController.navigate(SpendWiseRoutes.CATEGORIES) },
                                     onBack = { navController.popBackStack() }
                                 )

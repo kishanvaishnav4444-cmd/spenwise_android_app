@@ -50,11 +50,9 @@ data class PdfBillData(
     val includeCategorySummary: Boolean,
     val overallBudgetPaise: Long? = null,
     val budgetPeriodLabel: String? = null,
+    val budgetIncomePaise: Long = 0L,
     val budgetSpentPaise: Long? = null,
     val budgetRemainingPaise: Long? = null,
-    val initialBalancePaise: Long = 0L,
-    val walletTotalIncomePaise: Long? = null,
-    val walletAvailableBalancePaise: Long? = null,
     val isSingleReceipt: Boolean = false,
     val primaryFundsLabel: String = "TOTAL INCOME",
     val primaryFundsSubLabel: String = "Recorded in period",
@@ -86,11 +84,9 @@ object PdfBillExporter {
         generatedAtMillis: Long = System.currentTimeMillis(),
         overallBudgetPaise: Long? = null,
         budgetPeriodLabel: String? = null,
+        budgetIncomePaise: Long? = null,
         budgetSpentPaise: Long? = null,
         periodUnfilteredIncomePaise: Long? = null,
-        initialBalancePaise: Long = 0L,
-        walletTotalIncomePaise: Long? = null,
-        walletAvailableBalancePaise: Long? = null,
         isSingleReceipt: Boolean = false
     ): PdfBillData {
         val sorted = transactions.sortedWith(
@@ -131,20 +127,22 @@ object PdfBillExporter {
             .sortedByDescending { it.totalPaise }
             .take(6)
 
+        val effectivePeriodIncome = periodUnfilteredIncomePaise ?: totalIncome
+        val effectiveBudgetIncome = if (overallBudgetPaise != null) {
+            budgetIncomePaise ?: effectivePeriodIncome
+        } else {
+            0L
+        }
         val effectiveBudgetSpent = if (overallBudgetPaise != null) {
             budgetSpentPaise ?: totalExpense
         } else {
             null
         }
         val effectiveBudgetRemaining = if (overallBudgetPaise != null && effectiveBudgetSpent != null) {
-            overallBudgetPaise - effectiveBudgetSpent
+            overallBudgetPaise + effectiveBudgetIncome - effectiveBudgetSpent
         } else {
             null
         }
-
-        val effectivePeriodIncome = periodUnfilteredIncomePaise ?: totalIncome
-        val hasPeriodIncome = effectivePeriodIncome > 0L
-        val hasWalletFunds = initialBalancePaise > 0L || (walletTotalIncomePaise ?: 0L) > 0L
 
         val expenseCardLabel = if (isSingleReceipt) "THIS EXPENSE" else "TOTAL EXPENSES"
         val expenseCardSubLabel = when {
@@ -163,43 +161,44 @@ object PdfBillExporter {
         val remainingAmountPaise: Long
 
         when {
-            isSingleReceipt && incomeCount > 0 && expenseCount == 0 -> {
-                primaryFundsLabel = "INCOME RECEIVED"
-                primaryFundsSubLabel = "Receipt amount"
-                primaryFundsPaise = totalIncome
-                remainingLabel = "AVAILABLE BALANCE"
-                remainingAmountPaise = walletAvailableBalancePaise ?: (initialBalancePaise + totalIncome)
-                remainingSubLabel = "Current wallet balance"
-            }
-
-            hasWalletFunds && walletAvailableBalancePaise != null && (initialBalancePaise > 0L || isSingleReceipt || !hasPeriodIncome) -> {
-                val walletBal = walletAvailableBalancePaise
-                val totalSeededFunds = initialBalancePaise + (walletTotalIncomePaise ?: totalIncome)
-                primaryFundsLabel = when {
-                    isSingleReceipt -> "BALANCE BEFORE"
-                    initialBalancePaise > 0L && (walletTotalIncomePaise ?: 0L) > 0L -> "TOTAL FUNDS"
-                    initialBalancePaise > 0L -> "INITIAL BALANCE"
-                    else -> "TOTAL INCOME"
-                }
-                primaryFundsSubLabel = when {
-                    isSingleReceipt -> "Before this transaction"
-                    initialBalancePaise > 0L && (walletTotalIncomePaise ?: 0L) > 0L -> "Initial + all income"
-                    initialBalancePaise > 0L -> "Wallet opening balance"
-                    else -> "All-time recorded income"
-                }
-                primaryFundsPaise = if (isSingleReceipt && expenseCount == 1) {
-                    walletBal + totalExpense
+            overallBudgetPaise != null -> {
+                val totalPool = overallBudgetPaise + effectiveBudgetIncome
+                val spentForBudget = effectiveBudgetSpent ?: totalExpense
+                val remBudget = totalPool - spentForBudget
+                val usedPct = if (totalPool > 0L) {
+                    ((spentForBudget * 100L) / totalPool).coerceAtLeast(0L)
                 } else {
-                    totalSeededFunds
+                    0L
                 }
-                remainingLabel = "AVAILABLE BALANCE"
-                remainingAmountPaise = walletBal
-                remainingSubLabel = if (walletBal >= 0L) "Current wallet balance" else "Expenses exceed funds"
+
+                if (isSingleReceipt && incomeCount > 0 && expenseCount == 0) {
+                    primaryFundsLabel = "INCOME ADDED"
+                    primaryFundsSubLabel = "Added to monthly budget"
+                    primaryFundsPaise = totalIncome
+                } else if (effectiveBudgetIncome > 0L) {
+                    primaryFundsLabel = "BUDGET + INCOME"
+                    primaryFundsSubLabel = "${MoneyFormatter.formatInr(overallBudgetPaise, trimZeroPaise = true)} budget + ${MoneyFormatter.formatInr(effectiveBudgetIncome, trimZeroPaise = true)} income"
+                    primaryFundsPaise = totalPool
+                } else {
+                    primaryFundsLabel = "MONTHLY BUDGET"
+                    primaryFundsSubLabel = budgetPeriodLabel?.let { "$it budget" } ?: "Monthly budget"
+                    primaryFundsPaise = overallBudgetPaise
+                }
+
+                remainingLabel = if (remBudget >= 0L) "REMAINING BALANCE" else "OVER BUDGET"
+                remainingAmountPaise = remBudget
+                remainingSubLabel = if (remBudget >= 0L) {
+                    "$usedPct% of budget spent"
+                } else {
+                    "Over budget by ${MoneyFormatter.formatInr(abs(remBudget))}"
+                }
             }
 
-            hasPeriodIncome && !isSingleReceipt -> {
+            else -> {
                 primaryFundsLabel = if (totalIncome == 0L && effectivePeriodIncome > 0L) "PERIOD INCOME" else "TOTAL INCOME"
                 primaryFundsSubLabel = when {
+                    isSingleReceipt && incomeCount > 0 -> "Income receipt"
+                    incomeCount == 0 && effectivePeriodIncome == 0L -> "No monthly budget set"
                     incomeCount == 1 -> "1 income entry"
                     incomeCount > 1 -> "$incomeCount income entries"
                     else -> "In selected period"
@@ -208,35 +207,6 @@ object PdfBillExporter {
                 remainingLabel = "REMAINING BALANCE"
                 remainingAmountPaise = effectivePeriodIncome - totalExpense
                 remainingSubLabel = if (remainingAmountPaise >= 0L) "Income minus expenses" else "Exceeded income"
-            }
-
-            overallBudgetPaise != null && !hasWalletFunds -> {
-                val spentForBudget = effectiveBudgetSpent ?: totalExpense
-                val remBudget = overallBudgetPaise - spentForBudget
-                val usedPct = if (overallBudgetPaise > 0L) {
-                    ((spentForBudget * 100L) / overallBudgetPaise).coerceAtLeast(0L)
-                } else {
-                    0L
-                }
-                primaryFundsLabel = "MONTHLY BUDGET"
-                primaryFundsSubLabel = budgetPeriodLabel?.let { "$it limit" } ?: "Overall budget limit"
-                primaryFundsPaise = overallBudgetPaise
-                remainingLabel = if (remBudget >= 0L) "REMAINING BALANCE" else "OVER BUDGET"
-                remainingAmountPaise = remBudget
-                remainingSubLabel = if (remBudget >= 0L) {
-                    "$usedPct% of budget spent"
-                } else {
-                    "Over limit by ${MoneyFormatter.formatInr(abs(remBudget))}"
-                }
-            }
-
-            else -> {
-                primaryFundsLabel = "TOTAL INCOME"
-                primaryFundsSubLabel = if (incomeCount == 0) "No income logged" else "$incomeCount income entries"
-                primaryFundsPaise = totalIncome
-                remainingLabel = "AVAILABLE BALANCE"
-                remainingAmountPaise = initialBalancePaise + totalIncome - totalExpense
-                remainingSubLabel = if (remainingAmountPaise >= 0L) "Income minus expenses" else "Expenses exceed balance"
             }
         }
 
@@ -258,11 +228,9 @@ object PdfBillExporter {
             includeCategorySummary = includeCategorySummary,
             overallBudgetPaise = overallBudgetPaise,
             budgetPeriodLabel = budgetPeriodLabel,
+            budgetIncomePaise = effectiveBudgetIncome,
             budgetSpentPaise = effectiveBudgetSpent,
             budgetRemainingPaise = effectiveBudgetRemaining,
-            initialBalancePaise = initialBalancePaise,
-            walletTotalIncomePaise = walletTotalIncomePaise,
-            walletAvailableBalancePaise = walletAvailableBalancePaise,
             isSingleReceipt = isSingleReceipt,
             primaryFundsLabel = primaryFundsLabel,
             primaryFundsSubLabel = primaryFundsSubLabel,
@@ -578,11 +546,14 @@ object PdfBillExporter {
             data class SummaryLine(val label: String, val valueText: String, val color: Int)
             val upperLines = mutableListOf<SummaryLine>()
 
-            val budgetModePrimary = billData.primaryFundsLabel == "MONTHLY BUDGET" && billData.overallBudgetPaise != null
+            val budgetModePrimary = billData.overallBudgetPaise != null
             if (budgetModePrimary) {
                 val budgetTitle = billData.budgetPeriodLabel?.let { "Monthly Budget ($it)" } ?: "Monthly Budget"
                 upperLines.add(SummaryLine(budgetTitle, MoneyFormatter.formatInr(billData.overallBudgetPaise!!), incomeGreen))
-                if (billData.isSingleReceipt) {
+                if (billData.budgetIncomePaise > 0L) {
+                    upperLines.add(SummaryLine("+ Income Added", MoneyFormatter.formatInr(billData.budgetIncomePaise), incomeGreen))
+                }
+                if (billData.isSingleReceipt && billData.totalExpensePaise > 0L) {
                     upperLines.add(SummaryLine("This Expense", MoneyFormatter.formatInr(billData.totalExpensePaise), expenseRed))
                     val monthSpent = billData.budgetSpentPaise ?: billData.totalExpensePaise
                     if (monthSpent != billData.totalExpensePaise) {
@@ -596,30 +567,13 @@ object PdfBillExporter {
                     }
                 }
             } else {
-                if (billData.initialBalancePaise > 0L && !billData.isSingleReceipt) {
-                    upperLines.add(
-                        SummaryLine(
-                            "Initial Wallet Balance",
-                            MoneyFormatter.formatInr(billData.initialBalancePaise),
-                            incomeGreen
-                        )
+                upperLines.add(
+                    SummaryLine(
+                        "Total Income",
+                        MoneyFormatter.formatInr(billData.primaryFundsPaise),
+                        incomeGreen
                     )
-                    upperLines.add(
-                        SummaryLine(
-                            "Total Income",
-                            MoneyFormatter.formatInr(billData.walletTotalIncomePaise ?: billData.totalIncomePaise),
-                            incomeGreen
-                        )
-                    )
-                } else {
-                    upperLines.add(
-                        SummaryLine(
-                            if (billData.primaryFundsLabel == "BALANCE BEFORE") "Balance Before" else "Total Income",
-                            MoneyFormatter.formatInr(billData.primaryFundsPaise),
-                            incomeGreen
-                        )
-                    )
-                }
+                )
                 upperLines.add(
                     SummaryLine(
                         if (billData.isSingleReceipt) "This Expense" else "Total Expenses",
@@ -627,18 +581,6 @@ object PdfBillExporter {
                         expenseRed
                     )
                 )
-                if (billData.overallBudgetPaise != null && billData.budgetRemainingPaise != null) {
-                    val budgetLabel = billData.budgetPeriodLabel?.let { "Budget ($it)" } ?: "Monthly Budget"
-                    upperLines.add(SummaryLine(budgetLabel, MoneyFormatter.formatInr(billData.overallBudgetPaise), darkInk))
-                    val bRem = billData.budgetRemainingPaise
-                    upperLines.add(
-                        SummaryLine(
-                            "Budget Remaining",
-                            MoneyFormatter.formatInr(bRem),
-                            if (bRem >= 0L) accentColorArgb else expenseRed
-                        )
-                    )
-                }
             }
 
             val totalBoxHeight = 14f + (upperLines.size * 17f) + 12f + 24f

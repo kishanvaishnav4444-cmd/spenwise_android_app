@@ -76,7 +76,7 @@ object ValidationUtils {
                 val avail = MoneyFormatter.formatInr(availableBalanceBeforeTxPaise.coerceAtLeast(0L))
                 if (blockInsufficientBalance) {
                     balError = if (isBudgetBasis) {
-                        "Exceeds $fundLabel ($avail left; over by $shortfall). Increase your budget, add income, or turn off strict check in Settings."
+                        "Exceeds $fundLabel ($avail left; over by $shortfall). Update your budget in Budgets, add income, or turn off strict check in Settings."
                     } else {
                         "Insufficient balance ($avail available; short by $shortfall). Add income first or turn off strict balance check in Settings."
                     }
@@ -91,7 +91,7 @@ object ValidationUtils {
                 val afterText = MoneyFormatter.formatInr(projectedBalance)
                 val threshText = MoneyFormatter.formatInr(lowBalanceThresholdPaise, trimZeroPaise = true)
                 balWarning = if (isBudgetBasis) {
-                    "Low budget alert: Monthly budget remaining will drop to $afterText (at or below $threshText)."
+                    "Low money alert: Remaining monthly budget will drop to $afterText (at or below your $threshText threshold)."
                 } else {
                     "Low money alert: Balance will drop to $afterText (at or below your $threshText threshold)."
                 }

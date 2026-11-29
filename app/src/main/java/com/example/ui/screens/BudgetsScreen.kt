@@ -7,11 +7,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -52,9 +60,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.CategoryEntity
@@ -85,6 +95,7 @@ fun BudgetsScreen(
     onSaveBudget: (year: Int, month: Int, categoryId: Long, limitPaise: Long) -> Unit,
     onDeleteBudget: (Long) -> Unit,
     onCopyLastMonth: () -> Unit,
+    bottomContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
     var editTarget by remember { mutableStateOf<BudgetEditTarget?>(null) }
@@ -99,11 +110,20 @@ fun BudgetsScreen(
     }
     val noBudgetsSetYet = state.overallBudget == null && state.categoryBudgets.isEmpty()
 
+    val layoutDirection = LocalLayoutDirection.current
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val horizontalSafe = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).asPaddingValues()
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .testTag("budgets_screen_list"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp + horizontalSafe.calculateStartPadding(layoutDirection),
+            end = 16.dp + horizontalSafe.calculateEndPadding(layoutDirection),
+            top = statusBarTop + 12.dp,
+            bottom = bottomContentPadding + 88.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item(key = "header") {
@@ -235,7 +255,7 @@ fun BudgetsScreen(
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Total spent so far in ${DateUtils.formatMonthYear(state.selectedMonth)}: ${MoneyFormatter.formatInr(state.monthTotalExpensePaise)}. Set a monthly ceiling to track your pace.",
+                            text = "Total spent so far in ${DateUtils.formatMonthYear(state.selectedMonth)}: ${MoneyFormatter.formatInr(state.monthTotalExpensePaise)}. Set your monthly budget here — all expenses and income for the month calculate directly against it.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -468,8 +488,15 @@ private fun BudgetProgressCard(
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    val budgetSubtitle = if (isOverall && progress.incomeAddedPaise > 0L) {
+                        "Budget ${MoneyFormatter.formatInr(progress.budget.limitPaise, trimZeroPaise = true)} + Income ${MoneyFormatter.formatInr(progress.incomeAddedPaise, trimZeroPaise = true)} · $pctLabel used"
+                    } else if (isOverall) {
+                        "Budget ${MoneyFormatter.formatInr(progress.budget.limitPaise, trimZeroPaise = true)} · $pctLabel used"
+                    } else {
+                        "Limit ${MoneyFormatter.formatInr(progress.budget.limitPaise, trimZeroPaise = true)} · $pctLabel used"
+                    }
                     Text(
-                        text = "Limit ${MoneyFormatter.formatInr(progress.budget.limitPaise, trimZeroPaise = true)} · $pctLabel used",
+                        text = budgetSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

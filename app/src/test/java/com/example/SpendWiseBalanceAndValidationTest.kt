@@ -36,29 +36,52 @@ class SpendWiseBalanceAndValidationTest {
         val empty = AnalyticsCalculator.calculateBalanceHealth(emptyList(), threshold)
         assertEquals(BalanceStatus.NO_DATA, empty.status)
 
+        // Monthly budget ₹2,000 with threshold ₹2,000 and ₹0 spent -> LOW
+        val budgetAtThreshold = AnalyticsCalculator.calculateBalanceHealth(
+            monthTransactions = emptyList(),
+            lowBalanceThresholdPaise = threshold,
+            overallMonthlyBudgetPaise = 200_000L
+        )
+        assertTrue(budgetAtThreshold.hasMonthlyBudget)
+        assertEquals(200_000L, budgetAtThreshold.monthlyBudgetPaise)
+        assertEquals(200_000L, budgetAtThreshold.availableBalancePaise)
+        assertEquals(BalanceStatus.LOW, budgetAtThreshold.status)
+
+        // Monthly budget ₹10,000 + ₹2,000 income - ₹3,000 expense = ₹9,000 -> HEALTHY
         val healthy = AnalyticsCalculator.calculateBalanceHealth(
-            listOf(tx(1, TransactionType.INCOME, 1_000_000L), tx(2, TransactionType.EXPENSE, 300_000L)),
-            threshold
+            monthTransactions = listOf(
+                tx(1, TransactionType.INCOME, 200_000L),
+                tx(2, TransactionType.EXPENSE, 300_000L)
+            ),
+            lowBalanceThresholdPaise = threshold,
+            overallMonthlyBudgetPaise = 1_000_000L
         )
         assertEquals(BalanceStatus.HEALTHY, healthy.status)
-        assertEquals(700_000L, healthy.availableBalancePaise)
+        assertEquals(900_000L, healthy.availableBalancePaise)
 
         val low = AnalyticsCalculator.calculateBalanceHealth(
-            listOf(tx(1, TransactionType.INCOME, 500_000L), tx(2, TransactionType.EXPENSE, 350_000L)),
-            threshold
+            monthTransactions = listOf(tx(1, TransactionType.EXPENSE, 350_000L)),
+            lowBalanceThresholdPaise = threshold,
+            overallMonthlyBudgetPaise = 500_000L
         )
         assertEquals(BalanceStatus.LOW, low.status)
         assertEquals(150_000L, low.availableBalancePaise)
 
         val zero = AnalyticsCalculator.calculateBalanceHealth(
-            listOf(tx(1, TransactionType.INCOME, 500_000L), tx(2, TransactionType.EXPENSE, 500_000L)),
-            threshold
+            monthTransactions = listOf(tx(1, TransactionType.EXPENSE, 500_000L)),
+            lowBalanceThresholdPaise = threshold,
+            overallMonthlyBudgetPaise = 500_000L
         )
         assertEquals(BalanceStatus.INSUFFICIENT, zero.status)
+        assertEquals(0L, zero.availableBalancePaise)
 
         val negative = AnalyticsCalculator.calculateBalanceHealth(
-            listOf(tx(1, TransactionType.INCOME, 100_000L), tx(2, TransactionType.EXPENSE, 250_000L)),
-            threshold
+            monthTransactions = listOf(
+                tx(1, TransactionType.INCOME, 100_000L),
+                tx(2, TransactionType.EXPENSE, 250_000L)
+            ),
+            lowBalanceThresholdPaise = threshold,
+            overallMonthlyBudgetPaise = null
         )
         assertEquals(BalanceStatus.INSUFFICIENT, negative.status)
         assertEquals(-150_000L, negative.availableBalancePaise)

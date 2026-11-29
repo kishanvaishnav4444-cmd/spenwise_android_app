@@ -3,9 +3,12 @@ package com.example
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -89,7 +92,11 @@ class MainActivity : FragmentActivity() {
                 splashScreenView.remove()
             }
         }
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        configureFullEdgeToEdgeWindow()
         captureIntentDestination(intent)
         SpendWiseWidgetUpdater.requestUpdate(applicationContext)
         DailyReminderScheduler.ensureNotificationChannel(applicationContext)
@@ -136,8 +143,33 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
+            val systemDark = isSystemInDarkTheme()
+            val activeThemeMode = activeSettings?.themeMode ?: ThemeMode.SYSTEM
+            val isDarkTheme = when (activeThemeMode) {
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+                ThemeMode.SYSTEM -> systemDark
+            }
+            val useDarkSystemBarScrim = !splashFinished || activeSettings == null || isDarkTheme
+
+            LaunchedEffect(useDarkSystemBarScrim) {
+                val barStyle = if (useDarkSystemBarScrim) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    )
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle
+                )
+                configureFullEdgeToEdgeWindow()
+            }
+
             SpendWiseTheme(
-                themeMode = activeSettings?.themeMode ?: ThemeMode.SYSTEM,
+                themeMode = activeThemeMode,
                 themePalette = activeSettings?.themePalette ?: ThemePalette.EMERALD,
                 textColorTheme = activeSettings?.textColorTheme ?: TextColorTheme.DEFAULT
             ) {
@@ -188,6 +220,20 @@ class MainActivity : FragmentActivity() {
         if (!target.isNullOrBlank()) {
             pendingDestination.value = target
             intent.removeExtra(EXTRA_NAV_DESTINATION)
+        }
+    }
+
+    private fun configureFullEdgeToEdgeWindow() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.attributes.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
         }
     }
 

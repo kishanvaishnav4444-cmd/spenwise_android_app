@@ -13,9 +13,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -111,7 +114,9 @@ fun CategoriesScreen(
                 onClick = { showCreateDialog = true },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.testTag("add_category_fab")
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .testTag("add_category_fab")
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = "Add category")
             }
@@ -139,8 +144,9 @@ fun CategoriesScreen(
                 }
             }
 
+            val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             LazyColumn(
-                contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp),
+                contentPadding = PaddingValues(top = 6.dp, bottom = navBarBottom + 88.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(

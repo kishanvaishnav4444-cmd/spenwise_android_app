@@ -71,7 +71,9 @@ data class BudgetProgress(
     val spentPaise: Long,
     val remainingPaise: Long, // negative if exceeded
     val percentageUsed: Double, // e.g. 84.5 or 120.0
-    val alertState: BudgetAlertState
+    val alertState: BudgetAlertState,
+    val incomeAddedPaise: Long = 0L,
+    val effectiveTotalPaise: Long = budget.limitPaise + incomeAddedPaise
 )
 
 data class TransactionDayGroup(
@@ -165,34 +167,38 @@ object AnalyticsCalculator {
     }
 
     fun calculateBalanceHealth(
-        allTransactions: List<TransactionEntity>,
+        monthTransactions: List<TransactionEntity>,
         lowBalanceThresholdPaise: Long,
-        initialBalancePaise: Long = 0L
+        overallMonthlyBudgetPaise: Long? = null
     ): BalanceHealth {
-        if (allTransactions.isEmpty() && initialBalancePaise == 0L) {
+        val hasBudget = overallMonthlyBudgetPaise != null && overallMonthlyBudgetPaise > 0L
+        val budgetBase = overallMonthlyBudgetPaise?.coerceAtLeast(0L) ?: 0L
+        if (!hasBudget && monthTransactions.isEmpty()) {
             return BalanceHealth(
+                monthlyBudgetPaise = 0L,
+                hasMonthlyBudget = false,
                 totalIncomePaise = 0L,
                 totalExpensePaise = 0L,
                 availableBalancePaise = 0L,
                 lowBalanceThresholdPaise = lowBalanceThresholdPaise,
-                status = BalanceStatus.NO_DATA,
-                initialBalancePaise = 0L
+                status = BalanceStatus.NO_DATA
             )
         }
-        val totals = calculateTotals(allTransactions)
-        val available = initialBalancePaise + totals.incomePaise - totals.expensePaise
+        val totals = calculateTotals(monthTransactions)
+        val available = budgetBase + totals.incomePaise - totals.expensePaise
         val status = when {
             available <= 0L -> BalanceStatus.INSUFFICIENT
             lowBalanceThresholdPaise > 0L && available <= lowBalanceThresholdPaise -> BalanceStatus.LOW
             else -> BalanceStatus.HEALTHY
         }
         return BalanceHealth(
+            monthlyBudgetPaise = budgetBase,
+            hasMonthlyBudget = hasBudget,
             totalIncomePaise = totals.incomePaise,
             totalExpensePaise = totals.expensePaise,
             availableBalancePaise = available,
             lowBalanceThresholdPaise = lowBalanceThresholdPaise,
-            status = status,
-            initialBalancePaise = initialBalancePaise
+            status = status
         )
     }
 
@@ -202,23 +208,31 @@ object AnalyticsCalculator {
         monthTransactions: List<TransactionEntity>,
         warningThresholdPercent: Int = 80
     ): BudgetProgress {
+        val isOverall = budget.categoryId == BudgetEntity.OVERALL_CATEGORY_ID
         val spent = monthTransactions
             .asSequence()
             .filter { it.type == TransactionType.EXPENSE }
-            .filter {
-                budget.categoryId == BudgetEntity.OVERALL_CATEGORY_ID ||
-                    it.categoryId == budget.categoryId
-            }
+            .filter { isOverall || it.categoryId == budget.categoryId }
             .sumOf { it.amountPaise }
 
-        val remaining = budget.limitPaise - spent
-        val pct = if (budget.limitPaise > 0L) {
-            (spent.toDouble() / budget.limitPaise.toDouble()) * 100.0
+        val incomeAdded = if (isOverall) {
+            monthTransactions
+                .asSequence()
+                .filter { it.type == TransactionType.INCOME }
+                .sumOf { it.amountPaise }
+        } else {
+            0L
+        }
+
+        val effectiveTotal = budget.limitPaise + incomeAdded
+        val remaining = effectiveTotal - spent
+        val pct = if (effectiveTotal > 0L) {
+            (spent.toDouble() / effectiveTotal.toDouble()) * 100.0
         } else {
             0.0
         }
         val state = when {
-            spent > budget.limitPaise -> BudgetAlertState.EXCEEDED
+            spent > effectiveTotal -> BudgetAlertState.EXCEEDED
             pct >= warningThresholdPercent.toDouble() -> BudgetAlertState.WARNING
             else -> BudgetAlertState.NORMAL
         }
@@ -228,7 +242,9 @@ object AnalyticsCalculator {
             spentPaise = spent,
             remainingPaise = remaining,
             percentageUsed = pct,
-            alertState = state
+            alertState = state,
+            incomeAddedPaise = incomeAdded,
+            effectiveTotalPaise = effectiveTotal
         )
     }
 

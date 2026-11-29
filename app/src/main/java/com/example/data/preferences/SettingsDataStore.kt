@@ -35,7 +35,6 @@ class SettingsDataStore(private val context: Context) {
         val FIRST_DAY_OF_WEEK = stringPreferencesKey("first_day_of_week")
         val BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock_enabled")
         val LAST_BACKUP_MILLIS = longPreferencesKey("last_backup_timestamp_millis")
-        val INITIAL_BALANCE_PAISE = longPreferencesKey("initial_balance_paise")
         val LOW_BALANCE_THRESHOLD_PAISE = longPreferencesKey("low_balance_threshold_paise")
         val BUDGET_WARNING_PERCENT = intPreferencesKey("budget_warning_percent")
         val WARN_INSUFFICIENT_BALANCE = booleanPreferencesKey("warn_on_insufficient_balance")
@@ -77,7 +76,6 @@ class SettingsDataStore(private val context: Context) {
                 ?: FirstDayOfWeekOption.MONDAY,
             biometricLockEnabled = prefs[Keys.BIOMETRIC_LOCK] ?: false,
             lastBackupTimestampMillis = prefs[Keys.LAST_BACKUP_MILLIS],
-            initialBalancePaise = (prefs[Keys.INITIAL_BALANCE_PAISE] ?: 0L).coerceAtLeast(0L),
             lowBalanceThresholdPaise = prefs[Keys.LOW_BALANCE_THRESHOLD_PAISE]
                 ?: AppSettings.DEFAULT_LOW_BALANCE_THRESHOLD_PAISE,
             budgetWarningPercent = (prefs[Keys.BUDGET_WARNING_PERCENT]
@@ -127,10 +125,6 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setLastBackupTimestamp(millis: Long) {
         context.spendWiseDataStore.edit { it[Keys.LAST_BACKUP_MILLIS] = millis }
-    }
-
-    suspend fun setInitialBalancePaise(paise: Long) {
-        context.spendWiseDataStore.edit { it[Keys.INITIAL_BALANCE_PAISE] = paise.coerceAtLeast(0L) }
     }
 
     suspend fun setLowBalanceThresholdPaise(paise: Long) {
@@ -186,7 +180,6 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.TEXT_COLOR_THEME] = settings.textColorTheme.name
             prefs[Keys.DATE_FORMAT] = settings.dateFormat.name
             prefs[Keys.FIRST_DAY_OF_WEEK] = settings.firstDayOfWeek.name
-            prefs[Keys.INITIAL_BALANCE_PAISE] = settings.initialBalancePaise.coerceAtLeast(0L)
             prefs[Keys.LOW_BALANCE_THRESHOLD_PAISE] = settings.lowBalanceThresholdPaise
             prefs[Keys.BUDGET_WARNING_PERCENT] = settings.budgetWarningPercent
             prefs[Keys.WARN_INSUFFICIENT_BALANCE] = settings.warnOnInsufficientBalance
