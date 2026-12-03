@@ -217,4 +217,100 @@ class SpendWiseCalculationsTest {
         assertEquals(120.0, exceededProg.percentageUsed, 0.01)
         assertEquals(BudgetAlertState.EXCEEDED, exceededProg.alertState)
     }
+
+    @Test
+    fun `daily usage estimator computes exact monthly, buffered, weekly, and yearly budgets`() {
+        // ₹250/day in December 2026 (31 days)
+        val decEstimate = AnalyticsCalculator.estimateBudgetFromDailyUsage(
+            dailyUsagePaise = 25_000L,
+            referenceMonth = java.time.YearMonth.of(2026, 12)
+        )
+        assertEquals(31, decEstimate.daysInMonth)
+        assertEquals(775_000L, decEstimate.monthlyBudgetNeededPaise)   // ₹7,750
+        assertEquals(891_250L, decEstimate.recommendedBudgetPaise)     // ₹8,912.50 (+15%)
+        assertEquals(175_000L, decEstimate.weeklyNeedPaise)            // ₹1,750
+        assertEquals(9_125_000L, decEstimate.yearlyNeedPaise)          // ₹91,250
+
+        // Leap year February 2024 (29 days)
+        val febLeapEstimate = AnalyticsCalculator.estimateBudgetFromDailyUsage(
+            dailyUsagePaise = 25_000L,
+            referenceMonth = java.time.YearMonth.of(2024, 2)
+        )
+        assertEquals(29, febLeapEstimate.daysInMonth)
+        assertEquals(725_000L, febLeapEstimate.monthlyBudgetNeededPaise) // ₹7,250
+    }
+
+    @Test
+    fun `ongoing month analytics projects full month spend and computes accurate budget forecast`() {
+        val dec2026Budget = BudgetEntity(10L, 2026, 12, BudgetEntity.OVERALL_CATEGORY_ID, 500_000L) // ₹5,000
+        val txs = listOf(
+            // ₹600 spent across 2 active days in the first 3 elapsed days of Dec 2026 (Dec 1..Dec 3)
+            tx(1, TransactionType.EXPENSE, 40_000L, 1L, LocalDate.of(2026, 12, 1)), // ₹400
+            tx(2, TransactionType.EXPENSE, 20_000L, 1L, LocalDate.of(2026, 12, 3)), // ₹200
+            tx(3, TransactionType.INCOME, 100_000L, 3L, LocalDate.of(2026, 12, 2))  // ₹1,000 extra income
+        )
+
+        val snapshot = AnalyticsCalculator.computeAnalytics(
+            allTransactions = txs,
+            categoriesById = categoriesById,
+            periodType = PeriodType.MONTH,
+            anchorDate = LocalDate.of(2026, 12, 3),
+            zoneId = istZone,
+            today = LocalDate.of(2026, 12, 3),
+            budgets = listOf(dec2026Budget)
+        )
+
+        assertFalse(snapshot.isPeriodCompleted)
+        assertEquals(3, snapshot.elapsedDays)
+        assertEquals(31, snapshot.totalPeriodDays)
+        assertEquals(2, snapshot.activeSpendingDays)
+        assertEquals(2, snapshot.expenseTransactionCount)
+
+        // Calendar daily average: ₹600 / 3 elapsed days = ₹200/day
+        assertEquals(20_000L, snapshot.averageDailySpendPaise)
+        // Active spend-day average: ₹600 / 2 active days = ₹300/day
+        assertEquals(30_000L, snapshot.activeDayAverageSpendPaise)
+        // Average per expense transaction: ₹600 / 2 = ₹300
+        assertEquals(30_000L, snapshot.averageTransactionPaise)
+        // Projected month spend: ₹200/day * 31 days = ₹6,200
+        assertEquals(620_000L, snapshot.averageMonthlySpendPaise)
+        assertEquals(500_000L, snapshot.periodMonthlyBudgetPaise)
+
+        val forecast = snapshot.budgetForecast
+        assertNotNull(forecast)
+        forecast!!
+        assertEquals(20_000L, forecast.dailyUsagePaise)
+        assertEquals(620_000L, forecast.estimatedMonthlyNeedPaise)
+        // Effective budget = ₹5,000 budget + ₹1,000 income = ₹6,000; spent ₹600 -> remaining ₹5,400
+        assertEquals(600_000L, forecast.currentMonthEffectiveBudgetPaise)
+        assertEquals(540_000L, forecast.currentMonthRemainingPaise)
+        // Gap = ₹6,000 effective budget - ₹6,200 projected need = -₹200 shortfall
+        assertEquals(-20_000L, forecast.projectedBudgetGapPaise)
+        // Remaining days in Dec after Dec 3 = 28 days; safe daily limit = ₹5,400 / 28 = ₹192.86 (19286 paise)
+        assertEquals(28, forecast.daysRemainingInMonth)
+        assertEquals(19_286L, forecast.safeDailyLimitPaise)
+        // Runway = ₹5,400 / ₹200/day = 27 days
+        assertEquals(27, forecast.estimatedRunwayDays)
+    }
+
+    @Test
+    fun `payment method breakdown sums to 100 percent and percent formatter guards non-finite values`() {
+        val txs = listOf(
+            tx(1, TransactionType.EXPENSE, 30_000L, 1L, LocalDate.of(2026, 6, 1)).copy(paymentMethod = PaymentMethod.UPI),
+            tx(2, TransactionType.EXPENSE, 10_000L, 1L, LocalDate.of(2026, 6, 2)).copy(paymentMethod = PaymentMethod.CASH),
+            tx(3, TransactionType.INCOME, 50_000L, 3L, LocalDate.of(2026, 6, 2)).copy(paymentMethod = PaymentMethod.BANK_TRANSFER)
+        )
+
+        val pmBreakdown = AnalyticsCalculator.calculatePaymentMethodBreakdown(txs)
+        assertEquals(2, pmBreakdown.size)
+        assertEquals(PaymentMethod.UPI, pmBreakdown[0].paymentMethod)
+        assertEquals(75.0, pmBreakdown[0].percentage, 0.001)
+        assertEquals(PaymentMethod.CASH, pmBreakdown[1].paymentMethod)
+        assertEquals(25.0, pmBreakdown[1].percentage, 0.001)
+
+        assertEquals("0%", AnalyticsCalculator.roundPercentOneDecimal(Double.NaN))
+        assertEquals("0%", AnalyticsCalculator.roundPercentOneDecimal(Double.POSITIVE_INFINITY))
+        assertEquals("12.5%", AnalyticsCalculator.roundPercentOneDecimal(12.5))
+        assertEquals("100%", AnalyticsCalculator.roundPercentOneDecimal(100.0))
+    }
 }

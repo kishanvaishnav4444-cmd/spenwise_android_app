@@ -7,6 +7,7 @@ import com.example.domain.model.BalanceHealth
 import com.example.domain.model.BalanceStatus
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
+import com.example.domain.model.PaymentMethod
 import com.example.domain.model.PeriodType
 import com.example.domain.model.TransactionFilter
 import com.example.domain.model.TransactionSortOption
@@ -17,7 +18,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
-import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 data class PeriodTotals(
     val incomePaise: Long,
@@ -35,6 +36,13 @@ data class PeriodComparison(
 
 data class CategorySpendSummary(
     val category: CategoryEntity,
+    val totalPaise: Long,
+    val percentage: Double,
+    val transactionCount: Int
+)
+
+data class PaymentMethodSpendSummary(
+    val paymentMethod: PaymentMethod,
     val totalPaise: Long,
     val percentage: Double,
     val transactionCount: Int
@@ -84,6 +92,36 @@ data class TransactionDayGroup(
     val transactions: List<TransactionEntity>
 )
 
+data class DailyUsageEstimate(
+    val dailyUsagePaise: Long,
+    val daysInMonth: Int,
+    val monthlyBudgetNeededPaise: Long,
+    val recommendedBudgetPaise: Long, // +15% safety cushion
+    val weeklyNeedPaise: Long,
+    val yearlyNeedPaise: Long
+)
+
+data class BudgetForecast(
+    val referenceMonth: YearMonth,
+    val daysInMonth: Int,
+    val daysElapsedInMonth: Int,
+    val daysRemainingInMonth: Int,
+    val isCurrentMonth: Boolean,
+    val dailyUsagePaise: Long,
+    val estimatedMonthlyNeedPaise: Long,
+    val recommendedMonthlyBudgetPaise: Long,
+    val estimatedWeeklyNeedPaise: Long,
+    val estimatedYearlyNeedPaise: Long,
+    val currentMonthlyBudgetPaise: Long?,
+    val currentMonthIncomePaise: Long,
+    val currentMonthEffectiveBudgetPaise: Long,
+    val currentMonthSpentPaise: Long,
+    val currentMonthRemainingPaise: Long,
+    val safeDailyLimitPaise: Long?, // Remaining funds spread across remaining days of month
+    val projectedBudgetGapPaise: Long?, // effectiveBudget - estimatedMonthlyNeed (negative = shortfall)
+    val estimatedRunwayDays: Int? // How many days remaining budget will last at current daily usage
+)
+
 data class AnalyticsSnapshot(
     val periodRange: PeriodRange,
     val totals: PeriodTotals,
@@ -94,10 +132,23 @@ data class AnalyticsSnapshot(
     val highestCategory: CategorySpendSummary?,
     val highestDay: HighestDaySummary?,
     val averageDailySpendPaise: Long,
-    val averageMonthlySpendPaise: Long
+    val averageMonthlySpendPaise: Long,
+    val elapsedDays: Int = 1,
+    val totalPeriodDays: Int = 1,
+    val activeSpendingDays: Int = 0,
+    val activeDayAverageSpendPaise: Long = 0L,
+    val expenseTransactionCount: Int = 0,
+    val averageTransactionPaise: Long = 0L,
+    val elapsedMonthsInYear: Int = 12,
+    val isPeriodCompleted: Boolean = true,
+    val periodMonthlyBudgetPaise: Long? = null,
+    val paymentMethodBreakdown: List<PaymentMethodSpendSummary> = emptyList(),
+    val budgetForecast: BudgetForecast? = null
 )
 
 object AnalyticsCalculator {
+
+    private const val RECOMMENDED_BUFFER_MULTIPLIER = 1.15
 
     fun calculateTotals(transactions: List<TransactionEntity>): PeriodTotals {
         var income = 0L
@@ -147,19 +198,43 @@ object AnalyticsCalculator {
         type: TransactionType = TransactionType.EXPENSE
     ): List<CategorySpendSummary> {
         val filtered = transactions.filter { it.type == type }
-        val total = filtered.sumOf { it.amountPaise }
-        if (total <= 0L) return emptyList()
-
-        return filtered
-            .groupBy { it.categoryId }
+        val grouped = filtered.groupBy { it.categoryId }
             .mapNotNull { (catId, txs) ->
                 val cat = categoriesById[catId] ?: return@mapNotNull null
-                val sum = txs.sumOf { it.amountPaise }
-                val pct = (sum.toDouble() / total.toDouble()) * 100.0
+                Triple(cat, txs.sumOf { it.amountPaise }, txs.size)
+            }
+        val matchedTotal = grouped.sumOf { it.second }
+        if (matchedTotal <= 0L) return emptyList()
+
+        return grouped
+            .map { (cat, sum, count) ->
+                val pct = (sum.toDouble() / matchedTotal.toDouble()) * 100.0
                 CategorySpendSummary(
                     category = cat,
                     totalPaise = sum,
                     percentage = pct,
+                    transactionCount = count
+                )
+            }
+            .sortedByDescending { it.totalPaise }
+    }
+
+    fun calculatePaymentMethodBreakdown(
+        transactions: List<TransactionEntity>,
+        type: TransactionType = TransactionType.EXPENSE
+    ): List<PaymentMethodSpendSummary> {
+        val filtered = transactions.filter { it.type == type }
+        val total = filtered.sumOf { it.amountPaise }
+        if (total <= 0L) return emptyList()
+
+        return filtered
+            .groupBy { it.paymentMethod }
+            .map { (method, txs) ->
+                val sum = txs.sumOf { it.amountPaise }
+                PaymentMethodSpendSummary(
+                    paymentMethod = method,
+                    totalPaise = sum,
+                    percentage = (sum.toDouble() / total.toDouble()) * 100.0,
                     transactionCount = txs.size
                 )
             }
@@ -248,6 +323,31 @@ object AnalyticsCalculator {
         )
     }
 
+    /**
+     * Pure planner calculation: given any daily usage rate in paise, calculates exact monthly,
+     * recommended (+15% buffer), weekly, and yearly budget requirements for [referenceMonth].
+     */
+    fun estimateBudgetFromDailyUsage(
+        dailyUsagePaise: Long,
+        referenceMonth: YearMonth = YearMonth.now()
+    ): DailyUsageEstimate {
+        val safeDaily = dailyUsagePaise.coerceAtLeast(0L)
+        val daysInMonth = referenceMonth.lengthOfMonth()
+        val daysInYear = referenceMonth.atDay(1).lengthOfYear()
+        val monthly = safeDaily * daysInMonth.toLong()
+        val recommended = (monthly.toDouble() * RECOMMENDED_BUFFER_MULTIPLIER).roundToLong()
+        val weekly = safeDaily * 7L
+        val yearly = safeDaily * daysInYear.toLong()
+        return DailyUsageEstimate(
+            dailyUsagePaise = safeDaily,
+            daysInMonth = daysInMonth,
+            monthlyBudgetNeededPaise = monthly,
+            recommendedBudgetPaise = recommended,
+            weeklyNeedPaise = weekly,
+            yearlyNeedPaise = yearly
+        )
+    }
+
     fun computeAnalytics(
         allTransactions: List<TransactionEntity>,
         categoriesById: Map<Long, CategoryEntity>,
@@ -258,7 +358,8 @@ object AnalyticsCalculator {
         zoneId: ZoneId = ZoneId.systemDefault(),
         today: LocalDate = LocalDate.now(zoneId),
         customStartDate: LocalDate? = null,
-        customEndDate: LocalDate? = null
+        customEndDate: LocalDate? = null,
+        budgets: List<BudgetEntity> = emptyList()
     ): AnalyticsSnapshot {
         val currentRange = DateUtils.getPeriodRange(
             type = periodType,
@@ -281,13 +382,20 @@ object AnalyticsCalculator {
         val prevTotals = calculateTotals(prevTxs)
         val comparison = calculatePeriodComparison(totals.expensePaise, prevTotals.expensePaise)
         val breakdown = calculateCategoryBreakdown(currentTxs, categoriesById, TransactionType.EXPENSE)
+        val paymentBreakdown = calculatePaymentMethodBreakdown(currentTxs, TransactionType.EXPENSE)
 
         val expenseByDay = mutableMapOf<LocalDate, Long>()
         val incomeByDay = mutableMapOf<LocalDate, Long>()
+        var expenseTxCount = 0
+        var latestExpenseDate: LocalDate? = null
         for (tx in currentTxs) {
             val d = DateUtils.toLocalDate(tx.timestampMillis, zoneId)
             if (tx.type == TransactionType.EXPENSE) {
                 expenseByDay[d] = (expenseByDay[d] ?: 0L) + tx.amountPaise
+                expenseTxCount++
+                if (latestExpenseDate == null || d.isAfter(latestExpenseDate)) {
+                    latestExpenseDate = d
+                }
             } else {
                 incomeByDay[d] = (incomeByDay[d] ?: 0L) + tx.amountPaise
             }
@@ -301,27 +409,95 @@ object AnalyticsCalculator {
         val bars = buildSpendingBars(periodType, currentRange, expenseByDay, dateFormat)
         val lineSeries = buildIncomeVsExpenseSeries(periodType, currentRange, incomeByDay, expenseByDay, dateFormat)
 
-        val totalPeriodDays = ChronoUnit.DAYS.between(currentRange.startDate, currentRange.endDateInclusive) + 1L
+        val totalPeriodDays = (ChronoUnit.DAYS.between(currentRange.startDate, currentRange.endDateInclusive) + 1L)
+            .coerceAtLeast(1L)
+        val isPeriodCompleted = today.isAfter(currentRange.endDateInclusive) || today.isEqual(currentRange.endDateInclusive)
         val elapsedDays = when {
             today.isBefore(currentRange.startDate) -> totalPeriodDays
             today.isAfter(currentRange.endDateInclusive) -> totalPeriodDays
-            else -> ChronoUnit.DAYS.between(currentRange.startDate, today) + 1L
-        }.coerceAtLeast(1L)
+            else -> {
+                val effectiveEnd = if (latestExpenseDate != null && latestExpenseDate.isAfter(today)) {
+                    latestExpenseDate
+                } else {
+                    today
+                }
+                (ChronoUnit.DAYS.between(currentRange.startDate, effectiveEnd) + 1L)
+                    .coerceIn(1L, totalPeriodDays)
+            }
+        }
 
-        val avgDaily = if (totals.expensePaise > 0L) totals.expensePaise / elapsedDays else 0L
+        val exactDailyRate = if (totals.expensePaise > 0L) {
+            totals.expensePaise.toDouble() / elapsedDays.toDouble()
+        } else {
+            0.0
+        }
+        val avgDaily = exactDailyRate.roundToLong()
+
+        val activeSpendingDays = expenseByDay.count { it.value > 0L }
+        val activeDayAvg = if (activeSpendingDays > 0 && totals.expensePaise > 0L) {
+            (totals.expensePaise.toDouble() / activeSpendingDays.toDouble()).roundToLong()
+        } else {
+            0L
+        }
+
+        val avgTransaction = if (expenseTxCount > 0 && totals.expensePaise > 0L) {
+            (totals.expensePaise.toDouble() / expenseTxCount.toDouble()).roundToLong()
+        } else {
+            0L
+        }
+
+        val referenceMonth = if (periodType == PeriodType.MONTH) {
+            YearMonth.from(currentRange.startDate)
+        } else {
+            YearMonth.from(today)
+        }
+        val referenceMonthDays = referenceMonth.lengthOfMonth()
+
+        val elapsedMonthsInYear = when {
+            periodType != PeriodType.YEAR -> 12
+            today.year != currentRange.startDate.year -> 12
+            else -> today.monthValue.coerceIn(1, 12)
+        }
 
         val avgMonthly = when (periodType) {
             PeriodType.YEAR -> {
-                val elapsedMonths = when {
-                    today.year < currentRange.startDate.year -> 12L
-                    today.year > currentRange.startDate.year -> 12L
-                    else -> today.monthValue.toLong().coerceAtLeast(1L)
+                if (totals.expensePaise > 0L) {
+                    (totals.expensePaise.toDouble() / elapsedMonthsInYear.toDouble()).roundToLong()
+                } else {
+                    0L
                 }
-                if (totals.expensePaise > 0L) totals.expensePaise / elapsedMonths else 0L
             }
-            PeriodType.MONTH -> totals.expensePaise
-            PeriodType.WEEK, PeriodType.CUSTOM -> (avgDaily * 30L)
+            PeriodType.MONTH -> {
+                if (isPeriodCompleted) {
+                    totals.expensePaise
+                } else {
+                    (exactDailyRate * referenceMonthDays.toDouble()).roundToLong()
+                }
+            }
+            PeriodType.WEEK, PeriodType.CUSTOM -> {
+                (exactDailyRate * referenceMonthDays.toDouble()).roundToLong()
+            }
         }
+
+        val periodMonthlyBudgetPaise = if (periodType == PeriodType.MONTH) {
+            budgets.firstOrNull {
+                it.year == referenceMonth.year &&
+                    it.month == referenceMonth.monthValue &&
+                    it.categoryId == BudgetEntity.OVERALL_CATEGORY_ID
+            }?.limitPaise
+        } else {
+            null
+        }
+
+        val forecast = buildBudgetForecast(
+            referenceMonth = referenceMonth,
+            today = today,
+            exactDailyRate = exactDailyRate,
+            dailyUsagePaise = avgDaily,
+            allTransactions = allTransactions,
+            budgets = budgets,
+            zoneId = zoneId
+        )
 
         return AnalyticsSnapshot(
             periodRange = currentRange,
@@ -333,8 +509,135 @@ object AnalyticsCalculator {
             highestCategory = breakdown.firstOrNull(),
             highestDay = highestDay,
             averageDailySpendPaise = avgDaily,
-            averageMonthlySpendPaise = avgMonthly
+            averageMonthlySpendPaise = avgMonthly,
+            elapsedDays = elapsedDays.toInt(),
+            totalPeriodDays = totalPeriodDays.toInt(),
+            activeSpendingDays = activeSpendingDays,
+            activeDayAverageSpendPaise = activeDayAvg,
+            expenseTransactionCount = expenseTxCount,
+            averageTransactionPaise = avgTransaction,
+            elapsedMonthsInYear = elapsedMonthsInYear,
+            isPeriodCompleted = isPeriodCompleted,
+            periodMonthlyBudgetPaise = periodMonthlyBudgetPaise,
+            paymentMethodBreakdown = paymentBreakdown,
+            budgetForecast = forecast
         )
+    }
+
+    private fun buildBudgetForecast(
+        referenceMonth: YearMonth,
+        today: LocalDate,
+        exactDailyRate: Double,
+        dailyUsagePaise: Long,
+        allTransactions: List<TransactionEntity>,
+        budgets: List<BudgetEntity>,
+        zoneId: ZoneId
+    ): BudgetForecast {
+        val daysInMonth = referenceMonth.lengthOfMonth()
+        val daysInYear = referenceMonth.atDay(1).lengthOfYear()
+        val currentYm = YearMonth.from(today)
+        val isCurrentMonth = referenceMonth == currentYm
+
+        val daysElapsedInMonth = when {
+            referenceMonth.isBefore(currentYm) -> daysInMonth
+            referenceMonth.isAfter(currentYm) -> 0
+            else -> today.dayOfMonth.coerceIn(1, daysInMonth)
+        }
+        val daysRemainingInMonth = (daysInMonth - daysElapsedInMonth).coerceAtLeast(0)
+
+        val estimatedMonthlyNeed = (exactDailyRate * daysInMonth.toDouble()).roundToLong()
+        val recommendedMonthly = (estimatedMonthlyNeed.toDouble() * RECOMMENDED_BUFFER_MULTIPLIER).roundToLong()
+        val estimatedWeekly = (exactDailyRate * 7.0).roundToLong()
+        val estimatedYearly = (exactDailyRate * daysInYear.toDouble()).roundToLong()
+
+        val monthBudgetPaise = budgets.firstOrNull {
+            it.year == referenceMonth.year &&
+                it.month == referenceMonth.monthValue &&
+                it.categoryId == BudgetEntity.OVERALL_CATEGORY_ID
+        }?.limitPaise
+
+        val monthStart = DateUtils.startOfDayMillis(referenceMonth.atDay(1), zoneId)
+        val monthEndExcl = DateUtils.endOfDayExclusiveMillis(referenceMonth.atEndOfMonth(), zoneId)
+        var monthIncome = 0L
+        var monthSpent = 0L
+        for (tx in allTransactions) {
+            if (tx.timestampMillis >= monthStart && tx.timestampMillis < monthEndExcl) {
+                if (tx.type == TransactionType.INCOME) monthIncome += tx.amountPaise
+                else monthSpent += tx.amountPaise
+            }
+        }
+        val effectiveBudget = (monthBudgetPaise ?: 0L) + monthIncome
+        val remaining = effectiveBudget - monthSpent
+
+        val safeDailyLimit: Long? = if (monthBudgetPaise != null) {
+            when {
+                daysRemainingInMonth > 0 -> {
+                    if (remaining <= 0L) 0L
+                    else (remaining.toDouble() / daysRemainingInMonth.toDouble()).roundToLong()
+                }
+                isCurrentMonth && today == referenceMonth.atEndOfMonth() -> remaining.coerceAtLeast(0L)
+                else -> null
+            }
+        } else {
+            null
+        }
+
+        val projectedGap: Long? = if (monthBudgetPaise != null) {
+            if (referenceMonth.isBefore(currentYm)) {
+                remaining
+            } else {
+                effectiveBudget - estimatedMonthlyNeed
+            }
+        } else {
+            null
+        }
+
+        val runwayDays: Int? = if (monthBudgetPaise != null && !referenceMonth.isBefore(currentYm)) {
+            when {
+                remaining <= 0L -> 0
+                dailyUsagePaise > 0L -> (remaining / dailyUsagePaise).toInt()
+                else -> null
+            }
+        } else {
+            null
+        }
+
+        return BudgetForecast(
+            referenceMonth = referenceMonth,
+            daysInMonth = daysInMonth,
+            daysElapsedInMonth = daysElapsedInMonth,
+            daysRemainingInMonth = daysRemainingInMonth,
+            isCurrentMonth = isCurrentMonth,
+            dailyUsagePaise = dailyUsagePaise,
+            estimatedMonthlyNeedPaise = estimatedMonthlyNeed,
+            recommendedMonthlyBudgetPaise = recommendedMonthly,
+            estimatedWeeklyNeedPaise = estimatedWeekly,
+            estimatedYearlyNeedPaise = estimatedYearly,
+            currentMonthlyBudgetPaise = monthBudgetPaise,
+            currentMonthIncomePaise = monthIncome,
+            currentMonthEffectiveBudgetPaise = effectiveBudget,
+            currentMonthSpentPaise = monthSpent,
+            currentMonthRemainingPaise = remaining,
+            safeDailyLimitPaise = safeDailyLimit,
+            projectedBudgetGapPaise = projectedGap,
+            estimatedRunwayDays = runwayDays
+        )
+    }
+
+    private fun formatCustomDayTickLabel(date: LocalDate, range: PeriodRange, spanDays: Long): String {
+        val crossesMonths = range.startDate.monthValue != range.endDateInclusive.monthValue ||
+            range.startDate.year != range.endDateInclusive.year
+        return when {
+            spanDays <= 7L -> "${date.dayOfMonth} ${DateUtils.formatShortMonth(date.monthValue)}"
+            crossesMonths -> "${date.dayOfMonth}/${date.monthValue}"
+            else -> date.dayOfMonth.toString()
+        }
+    }
+
+    private fun formatCustomMonthTickLabel(ym: YearMonth, range: PeriodRange): String {
+        val crossesYears = range.startDate.year != range.endDateInclusive.year
+        val shortMonth = DateUtils.formatShortMonth(ym.monthValue)
+        return if (crossesYears) "$shortMonth '${(ym.year % 100).toString().padStart(2, '0')}" else shortMonth
     }
 
     private fun buildSpendingBars(
@@ -388,7 +691,7 @@ object AnalyticsCalculator {
                     (0L until spanDays).map { offset ->
                         val d = range.startDate.plusDays(offset)
                         BarChartPoint(
-                            label = if (spanDays <= 10L) "${d.dayOfMonth} ${DateUtils.formatShortMonth(d.monthValue)}" else d.dayOfMonth.toString(),
+                            label = formatCustomDayTickLabel(d, range, spanDays),
                             fullLabel = DateUtils.formatLocalDate(d, dateFormat),
                             amountPaise = expenseByDay[d] ?: 0L,
                             date = d
@@ -408,7 +711,7 @@ object AnalyticsCalculator {
                             .filter { YearMonth.from(it.key) == ym }
                             .sumOf { it.value }
                         BarChartPoint(
-                            label = DateUtils.formatShortMonth(ym.monthValue),
+                            label = formatCustomMonthTickLabel(ym, range),
                             fullLabel = DateUtils.formatMonthYear(ym),
                             amountPaise = sum,
                             date = ym.atDay(1)
@@ -473,7 +776,7 @@ object AnalyticsCalculator {
                     (0L until spanDays).map { offset ->
                         val d = range.startDate.plusDays(offset)
                         IncomeExpensePoint(
-                            label = d.dayOfMonth.toString(),
+                            label = formatCustomDayTickLabel(d, range, spanDays),
                             fullLabel = DateUtils.formatLocalDate(d, dateFormat),
                             incomePaise = incomeByDay[d] ?: 0L,
                             expensePaise = expenseByDay[d] ?: 0L
@@ -496,7 +799,7 @@ object AnalyticsCalculator {
                             .filter { YearMonth.from(it.key) == ym }
                             .sumOf { it.value }
                         IncomeExpensePoint(
-                            label = DateUtils.formatShortMonth(ym.monthValue),
+                            label = formatCustomMonthTickLabel(ym, range),
                             fullLabel = DateUtils.formatMonthYear(ym),
                             incomePaise = inc,
                             expensePaise = exp
@@ -581,7 +884,10 @@ object AnalyticsCalculator {
     }
 
     fun roundPercentOneDecimal(value: Double): String {
-        val rounded = (value * 10.0).roundToInt() / 10.0
-        return if (rounded % 1.0 == 0.0) "${rounded.toInt()}%" else "$rounded%"
+        if (!value.isFinite()) return "0%"
+        val roundedTenths = (value * 10.0).roundToLong()
+        val whole = roundedTenths / 10L
+        val frac = kotlin.math.abs(roundedTenths % 10L)
+        return if (frac == 0L) "$whole%" else "$whole.$frac%"
     }
 }

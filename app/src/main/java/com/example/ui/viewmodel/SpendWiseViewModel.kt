@@ -331,9 +331,10 @@ class SpendWiseViewModel(
     val analyticsState: StateFlow<AnalyticsUiState> = combine(
         transactions,
         categories,
+        budgets,
         settings,
         _analyticsPeriod
-    ) { allTxs, allCats, appSettings, period ->
+    ) { allTxs, allCats, allBudgets, appSettings, period ->
         val snapshot = AnalyticsCalculator.computeAnalytics(
             allTransactions = allTxs,
             categoriesById = allCats.associateBy { it.id },
@@ -342,7 +343,8 @@ class SpendWiseViewModel(
             firstDayOfWeek = appSettings.firstDayOfWeek,
             dateFormat = appSettings.dateFormat,
             customStartDate = period.customStartDate,
-            customEndDate = period.customEndDate
+            customEndDate = period.customEndDate,
+            budgets = allBudgets
         )
         AnalyticsUiState(
             periodType = period.type,

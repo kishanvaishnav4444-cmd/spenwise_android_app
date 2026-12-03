@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -53,8 +54,10 @@ import com.example.domain.util.MoneyFormatter
 import com.example.ui.theme.SpendWiseTextStyles
 import com.example.ui.theme.SpendWiseThemeExtras
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 @Composable
 fun CategoryDonutChart(
@@ -62,6 +65,7 @@ fun CategoryDonutChart(
     totalExpensePaise: Long,
     maxLegendItems: Int = categories.size,
     chartSize: Dp = 176.dp,
+    trimZeroPaise: Boolean = true,
     onCategoryClick: ((Long) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -154,7 +158,15 @@ fun CategoryDonutChart(
                 }
             }
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            val centerTotalText = if (abs(totalExpensePaise) >= 10_000_000L) {
+                MoneyFormatter.formatCompactInr(totalExpensePaise)
+            } else {
+                MoneyFormatter.formatInr(totalExpensePaise, trimZeroPaise = trimZeroPaise)
+            }
+            Column(
+                modifier = Modifier.padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Text(
                     text = "Total Spent",
                     style = MaterialTheme.typography.labelSmall,
@@ -162,9 +174,11 @@ fun CategoryDonutChart(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = MoneyFormatter.formatCompactInr(totalExpensePaise),
+                    text = centerTotalText,
                     style = SpendWiseTextStyles.AmountCard,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -210,7 +224,7 @@ fun CategoryDonutChart(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = MoneyFormatter.formatInr(item.totalPaise, trimZeroPaise = true),
+                        text = MoneyFormatter.formatInr(item.totalPaise, trimZeroPaise = trimZeroPaise),
                         style = SpendWiseTextStyles.AmountSmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -223,12 +237,13 @@ fun CategoryDonutChart(
 @Composable
 fun SpendingBarChart(
     points: List<BarChartPoint>,
+    trimZeroPaise: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     if (points.isEmpty()) return
 
     var selectedIndex by remember(points) {
-        mutableIntStateOf(points.indexOfFirst { it.amountPaise > 0L }.coerceAtLeast(-1))
+        mutableIntStateOf(points.indexOfLast { it.amountPaise > 0L }.coerceAtLeast(-1))
     }
     val progress = remember(points) { Animatable(0f) }
     LaunchedEffect(points) {
@@ -259,7 +274,7 @@ fun SpendingBarChart(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = MoneyFormatter.formatInr(activePoint.amountPaise),
+                        text = MoneyFormatter.formatInr(activePoint.amountPaise, trimZeroPaise = trimZeroPaise),
                         style = SpendWiseTextStyles.AmountSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -270,12 +285,12 @@ fun SpendingBarChart(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.Top
         ) {
-            // Compact Y-axis labels
+            // Compact Y-axis labels aligned with top/mid/bottom gridlines
             Column(
                 modifier = Modifier
-                    .width(46.dp)
+                    .width(48.dp)
                     .height(156.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
@@ -314,14 +329,18 @@ fun SpendingBarChart(
                 ) {
                     val chartH = size.height
                     val chartW = size.width
+                    val topPad = 6.dp.toPx()
+                    val bottomY = chartH - 1.dp.toPx()
+                    val usableH = (bottomY - topPad).coerceAtLeast(1f)
                     val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))
-                    listOf(0f, chartH / 2f, chartH - 1f).forEach { y ->
+
+                    listOf(topPad, topPad + usableH / 2f, bottomY).forEach { y ->
                         drawLine(
                             color = gridColor,
                             start = Offset(0f, y),
                             end = Offset(chartW, y),
                             strokeWidth = 1.dp.toPx(),
-                            pathEffect = if (y < chartH - 2f) dash else null
+                            pathEffect = if (y < bottomY - 1f) dash else null
                         )
                     }
 
@@ -331,9 +350,9 @@ fun SpendingBarChart(
 
                     points.forEachIndexed { i, pt ->
                         val ratio = (pt.amountPaise.toDouble() / maxVal.toDouble()).toFloat().coerceIn(0f, 1f)
-                        val barH = (ratio * (chartH - 6.dp.toPx()) * anim)
+                        val barH = (ratio * usableH * anim)
                         val left = i * slotW + (slotW - barW) / 2f
-                        val top = chartH - barH
+                        val top = bottomY - barH
                         if (barH > 0.5f) {
                             drawRoundRect(
                                 color = if (selectedIndex == i || selectedIndex == -1) primary else primaryMuted,
@@ -347,30 +366,13 @@ fun SpendingBarChart(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // Sparse X-axis labels so 31 days never overlap
-                val step = when {
-                    points.size <= 7 -> 1
-                    points.size <= 12 -> 2
-                    else -> 5
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    points.forEachIndexed { idx, pt ->
-                        if (idx == 0 || idx == points.lastIndex || idx % step == 0) {
-                            Text(
-                                text = pt.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (idx == selectedIndex) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                    }
-                }
+                val tickIndices = remember(points.size) { pickAxisTickIndices(points.size) }
+                AxisTickRow(
+                    tickIndices = tickIndices,
+                    fractionForIndex = { idx -> (idx + 0.5f) / points.size.coerceAtLeast(1).toFloat() },
+                    labelForIndex = { idx -> points[idx].label },
+                    selectedIndex = selectedIndex
+                )
             }
         }
     }
@@ -379,6 +381,7 @@ fun SpendingBarChart(
 @Composable
 fun IncomeExpenseLineChart(
     points: List<IncomeExpensePoint>,
+    trimZeroPaise: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     if (points.isEmpty()) return
@@ -438,12 +441,12 @@ fun IncomeExpenseLineChart(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Text(
-                    text = "+${MoneyFormatter.formatCompactInr(active.incomePaise)}",
+                    text = "+${MoneyFormatter.formatInr(active.incomePaise, trimZeroPaise = trimZeroPaise)}",
                     style = SpendWiseTextStyles.AmountSmall,
                     color = incomeColor
                 )
                 Text(
-                    text = "-${MoneyFormatter.formatCompactInr(active.expensePaise)}",
+                    text = "-${MoneyFormatter.formatInr(active.expensePaise, trimZeroPaise = trimZeroPaise)}",
                     style = SpendWiseTextStyles.AmountSmall,
                     color = expenseColor
                 )
@@ -454,11 +457,11 @@ fun IncomeExpenseLineChart(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.Top
         ) {
             Column(
                 modifier = Modifier
-                    .width(46.dp)
+                    .width(48.dp)
                     .height(160.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
@@ -501,16 +504,17 @@ fun IncomeExpenseLineChart(
                     val h = size.height
                     val w = size.width
                     val topPad = 8.dp.toPx()
-                    val usableH = (h - topPad - 2.dp.toPx()).coerceAtLeast(1f)
+                    val bottomY = h - 1.dp.toPx()
+                    val usableH = (bottomY - topPad).coerceAtLeast(1f)
                     val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))
 
-                    listOf(topPad, topPad + usableH / 2f, h - 1.dp.toPx()).forEach { y ->
+                    listOf(topPad, topPad + usableH / 2f, bottomY).forEach { y ->
                         drawLine(
                             color = gridColor,
                             start = Offset(0f, y),
                             end = Offset(w, y),
                             strokeWidth = 1.dp.toPx(),
-                            pathEffect = if (y < h - 2.dp.toPx()) dash else null
+                            pathEffect = if (y < bottomY - 1f) dash else null
                         )
                     }
 
@@ -532,10 +536,10 @@ fun IncomeExpenseLineChart(
 
                         if (idx == 0) {
                             incomePath.moveTo(x, incY)
-                            incomeFill.moveTo(x, h)
+                            incomeFill.moveTo(x, bottomY)
                             incomeFill.lineTo(x, incY)
                             expensePath.moveTo(x, expY)
-                            expenseFill.moveTo(x, h)
+                            expenseFill.moveTo(x, bottomY)
                             expenseFill.lineTo(x, expY)
                         } else {
                             incomePath.lineTo(x, incY)
@@ -544,9 +548,9 @@ fun IncomeExpenseLineChart(
                             expenseFill.lineTo(x, expY)
                         }
                         if (idx == points.lastIndex) {
-                            incomeFill.lineTo(x, h)
+                            incomeFill.lineTo(x, bottomY)
                             incomeFill.close()
-                            expenseFill.lineTo(x, h)
+                            expenseFill.lineTo(x, bottomY)
                             expenseFill.close()
                         }
                     }
@@ -579,7 +583,7 @@ fun IncomeExpenseLineChart(
                         drawLine(
                             color = gridColor,
                             start = Offset(sx, topPad),
-                            end = Offset(sx, h),
+                            end = Offset(sx, bottomY),
                             strokeWidth = 1.2.dp.toPx()
                         )
                         val sel = points[selectedIndex]
@@ -590,28 +594,81 @@ fun IncomeExpenseLineChart(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                val step = when {
-                    points.size <= 7 -> 1
-                    points.size <= 12 -> 2
-                    else -> 5
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    points.forEachIndexed { idx, pt ->
-                        if (idx == 0 || idx == points.lastIndex || idx % step == 0) {
-                            Text(
-                                text = pt.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (idx == selectedIndex) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                    }
+                val tickIndices = remember(points.size) { pickAxisTickIndices(points.size) }
+                AxisTickRow(
+                    tickIndices = tickIndices,
+                    fractionForIndex = { idx ->
+                        if (points.size <= 1) 0.5f else idx.toFloat() / (points.size - 1).toFloat()
+                    },
+                    labelForIndex = { idx -> points[idx].label },
+                    selectedIndex = selectedIndex
+                )
+            }
+        }
+    }
+}
+
+private fun pickAxisTickIndices(count: Int): List<Int> {
+    if (count <= 0) return emptyList()
+    if (count <= 7) return (0 until count).toList()
+    if (count == 12) return listOf(0, 3, 6, 9, 11) // Jan, Apr, Jul, Oct, Dec
+    val last = count - 1
+    val segments = 4
+    return (0..segments)
+        .map { step -> ((step.toDouble() * last.toDouble()) / segments.toDouble()).roundToInt() }
+        .distinct()
+}
+
+@Composable
+private fun AxisTickRow(
+    tickIndices: List<Int>,
+    fractionForIndex: (Int) -> Float,
+    labelForIndex: (Int) -> String,
+    selectedIndex: Int,
+    modifier: Modifier = Modifier
+) {
+    if (tickIndices.isEmpty()) return
+
+    Layout(
+        modifier = modifier.fillMaxWidth(),
+        content = {
+            tickIndices.forEach { idx ->
+                Text(
+                    text = labelForIndex(idx),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (idx == selectedIndex) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1
+                )
+            }
+        }
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val placeables = measurables.map { it.measure(loose) }
+        val totalWidth = constraints.maxWidth
+        val height = placeables.maxOfOrNull { it.height } ?: 0
+        val minGapPx = 6
+
+        layout(totalWidth, height) {
+            val planned = placeables.mapIndexed { i, p ->
+                val idx = tickIndices[i]
+                val fraction = fractionForIndex(idx).coerceIn(0f, 1f)
+                val centerX = (fraction * totalWidth).roundToInt()
+                val x = (centerX - p.width / 2).coerceIn(0, (totalWidth - p.width).coerceAtLeast(0))
+                Triple(p, x, i == placeables.lastIndex)
+            }
+
+            var lastPlacedRight = Int.MIN_VALUE
+            val lastStart = planned.lastOrNull()?.second ?: Int.MAX_VALUE
+            planned.forEachIndexed { i, (placeable, x, isLast) ->
+                val overlapsPrev = x < lastPlacedRight + minGapPx
+                val overlapsLast = !isLast && i > 0 && (x + placeable.width + minGapPx > lastStart)
+                if (isLast || (!overlapsPrev && !overlapsLast)) {
+                    placeable.placeRelative(x = x, y = 0)
+                    lastPlacedRight = x + placeable.width
                 }
             }
         }

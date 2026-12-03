@@ -80,6 +80,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.domain.model.TransactionType
 import com.example.ui.screens.AboutScreen
@@ -379,6 +380,10 @@ fun SpendWiseRootApp(
                                     navigateToMainTab(SpendWiseRoutes.TRANSACTIONS)
                                 },
                                 onAddTransactionClick = { navController.navigate(SpendWiseRoutes.ADD_TRANSACTION) },
+                                onApplyMonthlyBudget = { year, month, limitPaise ->
+                                    viewModel.saveBudget(year, month, BudgetEntity.OVERALL_CATEGORY_ID, limitPaise)
+                                },
+                                onOpenBudgets = { navigateToMainTab(SpendWiseRoutes.BUDGETS) },
                                 bottomContentPadding = tabBottomContentPadding
                             )
                         }
