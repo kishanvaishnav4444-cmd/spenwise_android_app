@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.model.AppModeIds
 import com.example.domain.model.AppSettings
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
@@ -49,6 +50,17 @@ class SettingsDataStore(private val context: Context) {
         val DAILY_REMINDER_ENABLED = booleanPreferencesKey("daily_reminder_enabled")
         val DAILY_REMINDER_COUNT = intPreferencesKey("daily_reminder_count")
         val DAILY_REMINDER_TIMES = stringPreferencesKey("daily_reminder_times")
+        val ACTIVE_MODE_ID = longPreferencesKey("active_mode_id")
+    }
+
+    val activeModeIdFlow: Flow<Long> = context.spendWiseDataStore.data.map { prefs ->
+        prefs[Keys.ACTIVE_MODE_ID] ?: AppModeIds.PERSONAL
+    }
+
+    suspend fun getActiveModeIdSnapshot(): Long = activeModeIdFlow.first()
+
+    suspend fun setActiveModeId(modeId: Long) {
+        context.spendWiseDataStore.edit { it[Keys.ACTIVE_MODE_ID] = modeId }
     }
 
     val settingsFlow: Flow<AppSettings> = context.spendWiseDataStore.data.map { prefs ->

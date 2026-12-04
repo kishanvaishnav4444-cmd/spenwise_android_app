@@ -99,15 +99,32 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.Percent
+import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.export.BackupParseResult
 import com.example.data.export.PdfBillData
 import com.example.data.export.PdfBillExporter
 import com.example.data.export.ValidatedBackupData
+import com.example.data.local.entity.AppModeEntity
 import com.example.domain.model.AppSettings
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
 import com.example.domain.model.IconColorTheme
+import com.example.domain.model.ModeSpecificSettings
 import com.example.domain.model.PaymentMethod
+import com.example.domain.model.StockExchange
 import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.ThemePalette
@@ -118,6 +135,7 @@ import com.example.domain.util.ValidationUtils
 import com.example.notifications.DailyReminderScheduler
 import com.example.ui.theme.SpendWiseThemeExtras
 import com.example.widget.SpendWiseWidgetUpdater
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -139,7 +157,13 @@ private data class CsvExportRequest(
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    activeMode: AppModeEntity,
+    modeSettings: ModeSpecificSettings,
+    modesCount: Int,
     canUseBiometricLock: Boolean,
+    onOpenModeSwitcher: () -> Unit,
+    onCreateCustomMode: () -> Unit,
+    onEditActiveCustomMode: () -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onThemePaletteChange: (ThemePalette) -> Unit,
     onTextColorThemeChange: (TextColorTheme) -> Unit,
@@ -156,6 +180,11 @@ fun SettingsScreen(
     onHideBalancesToggle: (Boolean) -> Unit,
     onShowDecimalsToggle: (Boolean) -> Unit,
     onConfirmBeforeDeleteToggle: (Boolean) -> Unit,
+    onStockDefaultExchangeChange: (StockExchange) -> Unit,
+    onStockBrokerageChange: (Double) -> Unit,
+    onStockTargetReturnChange: (Double) -> Unit,
+    onStockStopLossChange: (Double) -> Unit,
+    onStockShowUnrealizedChange: (Boolean) -> Unit,
     onDailyReminderConfigChange: (enabled: Boolean, count: Int, times: List<String>) -> Unit,
     onResetSettings: () -> Unit,
     onOpenCategories: () -> Unit,
@@ -172,12 +201,24 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val semantic = SpendWiseThemeExtras.colors
     val isDarkPreview = when (settings.themeMode) {
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
+
+    var isWidgetOnHome by remember { mutableStateOf(SpendWiseWidgetUpdater.isWidgetPinned(context)) }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isWidgetOnHome = SpendWiseWidgetUpdater.isWidgetPinned(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     var showThemeDialog by remember { mutableStateOf(false) }
@@ -191,6 +232,10 @@ fun SettingsScreen(
     var showBudgetAlertPctDialog by remember { mutableStateOf(false) }
     var showDefaultPaymentDialog by remember { mutableStateOf(false) }
     var showDefaultTypeDialog by remember { mutableStateOf(false) }
+    var showStockExchangeDialog by remember { mutableStateOf(false) }
+    var showStockBrokerageDialog by remember { mutableStateOf(false) }
+    var showStockTargetReturnDialog by remember { mutableStateOf(false) }
+    var showStockStopLossDialog by remember { mutableStateOf(false) }
     var showResetSettingsConfirm by remember { mutableStateOf(false) }
 
     var showCsvRangeDialog by remember { mutableStateOf(false) }
@@ -356,11 +401,49 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item(key = "header") {
-            Text(
-                text = "Settings",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            Column {
+                Text(
+                    text = "Settings",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Customizing ${activeMode.name} Mode independently",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // Workspace Mode Studio Section
+        item(key = "workspace_modes_group") {
+            SettingsSectionCard(title = "Workspace Mode") {
+                SettingsRow(
+                    icon = modeIconVector(activeMode.iconKey),
+                    title = "Active Mode: ${activeMode.name}",
+                    subtitle = "$modesCount mode${if (modesCount == 1) "" else "s"} available · ${modeFeatureSummary(activeMode)}",
+                    onClick = onOpenModeSwitcher,
+                    testTag = "settings_switch_mode_row"
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsRow(
+                    icon = Icons.Rounded.AddCircleOutline,
+                    title = "Create Custom Mode",
+                    subtitle = "Build a custom workspace with your selected features & own settings",
+                    onClick = onCreateCustomMode,
+                    testTag = "settings_create_custom_mode_row"
+                )
+                if (!activeMode.isDefault) {
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRow(
+                        icon = Icons.Rounded.Tune,
+                        title = "Customize ${activeMode.name} Features",
+                        subtitle = "Edit enabled modules, icon, name & color theme",
+                        onClick = onEditActiveCustomMode,
+                        testTag = "settings_edit_custom_mode_row"
+                    )
+                }
+            }
         }
 
         // Monthly Backup Reminder Card
@@ -423,9 +506,9 @@ fun SettingsScreen(
             }
         }
 
-        // Appearance & Display
+        // Appearance & Display (Per-Mode)
         item(key = "appearance_group") {
-            SettingsSectionCard(title = "Appearance & Display") {
+            SettingsSectionCard(title = "Appearance & Display (${activeMode.name})") {
                 SettingsRow(
                     icon = Icons.Rounded.Palette,
                     title = "Theme Mode",
@@ -581,83 +664,135 @@ fun SettingsScreen(
             }
         }
 
-        // Budget & Low Money Alerts
-        item(key = "money_alerts_group") {
-            SettingsSectionCard(title = "Budget & Low Money Alerts") {
-                val thresholdText = if (settings.lowBalanceThresholdPaise == 0L) {
-                    "Off (₹0)"
-                } else {
-                    MoneyFormatter.formatInr(settings.lowBalanceThresholdPaise, trimZeroPaise = true)
+        // Stock Market & Portfolio Settings (shown when investments enabled in active mode)
+        if (activeMode.enableInvestments) {
+            item(key = "stock_settings_group") {
+                SettingsSectionCard(title = "Stock Market & Portfolio (${activeMode.name})") {
+                    SettingsRow(
+                        icon = Icons.Rounded.ShowChart,
+                        title = "Default Exchange / Asset",
+                        subtitle = modeSettings.defaultExchange.label,
+                        onClick = { showStockExchangeDialog = true },
+                        testTag = "settings_stock_exchange_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRow(
+                        icon = Icons.Rounded.Percent,
+                        title = "Default Brokerage & Charges",
+                        subtitle = "${String.format(Locale.ENGLISH, "%.2f", modeSettings.defaultBrokeragePercent)}% per trade",
+                        onClick = { showStockBrokerageDialog = true },
+                        testTag = "settings_stock_brokerage_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRow(
+                        icon = Icons.Rounded.WarningAmber,
+                        title = "Stop-Loss Warning Alert",
+                        subtitle = "Highlight holdings falling by -${modeSettings.stopLossWarningPercent.toInt()}% or more",
+                        onClick = { showStockStopLossDialog = true },
+                        testTag = "settings_stock_stoploss_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRow(
+                        icon = Icons.Rounded.AutoGraph,
+                        title = "Target Annual Return Benchmark",
+                        subtitle = "${modeSettings.targetAnnualReturnPercent.toInt()}% annual ROI goal",
+                        onClick = { showStockTargetReturnDialog = true },
+                        testTag = "settings_stock_target_return_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.AccountBalanceWallet,
+                        title = "Include Unrealized P&L in Totals",
+                        subtitle = "Combine live CMP profit/loss with realized exits in portfolio cards",
+                        checked = modeSettings.showUnrealizedInTotals,
+                        onCheckedChange = onStockShowUnrealizedChange,
+                        testTag = "settings_stock_unrealized_switch"
+                    )
                 }
-                SettingsRow(
-                    icon = Icons.Rounded.WarningAmber,
-                    title = "Low Money Threshold",
-                    subtitle = "Alert when remaining monthly budget drops to $thresholdText or below",
-                    onClick = { showLowBalanceDialog = true },
-                    testTag = "settings_low_balance_row"
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                SettingsRow(
-                    icon = Icons.Rounded.NotificationsActive,
-                    title = "Budget Warning Threshold",
-                    subtitle = "Turn budget bar amber at ${settings.budgetWarningPercent}% used",
-                    onClick = { showBudgetAlertPctDialog = true },
-                    testTag = "settings_budget_warning_row"
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                SettingsToggleRow(
-                    icon = Icons.Rounded.AccountBalanceWallet,
-                    title = "Low & Over-Budget Indicators",
-                    subtitle = "Show warnings on Home, widget, and while adding expenses",
-                    checked = settings.warnOnInsufficientBalance,
-                    onCheckedChange = onWarnInsufficientToggle,
-                    testTag = "settings_warn_insufficient_switch"
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                SettingsToggleRow(
-                    icon = Icons.Rounded.Block,
-                    title = "Block Expenses Over Budget",
-                    subtitle = "Prevent saving an expense when it exceeds remaining monthly budget",
-                    checked = settings.blockInsufficientBalance,
-                    onCheckedChange = onBlockInsufficientToggle,
-                    testTag = "settings_block_insufficient_switch"
-                )
             }
         }
 
-        // Transaction Defaults
-        item(key = "defaults_group") {
-            SettingsSectionCard(title = "Transaction Defaults") {
-                SettingsRow(
-                    icon = Icons.Rounded.Payments,
-                    title = "Default Payment Method",
-                    subtitle = settings.defaultPaymentMethod.label,
-                    onClick = { showDefaultPaymentDialog = true },
-                    testTag = "settings_default_payment_row"
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                SettingsRow(
-                    icon = Icons.Rounded.SwapVert,
-                    title = "Default Transaction Type",
-                    subtitle = settings.defaultTransactionType.label,
-                    onClick = { showDefaultTypeDialog = true },
-                    testTag = "settings_default_type_row"
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                SettingsToggleRow(
-                    icon = Icons.Rounded.Shield,
-                    title = "Confirm Before Deleting",
-                    subtitle = "Ask for confirmation before deleting transactions",
-                    checked = settings.confirmBeforeDelete,
-                    onCheckedChange = onConfirmBeforeDeleteToggle,
-                    testTag = "settings_confirm_delete_switch"
-                )
+        // Budget & Low Money Alerts (shown when budgets or alerts enabled in active mode)
+        if (activeMode.enableBudgets || activeMode.enableLowMoneyAlerts) {
+            item(key = "money_alerts_group") {
+                SettingsSectionCard(title = "Budget & Low Money Alerts (${activeMode.name})") {
+                    val thresholdText = if (settings.lowBalanceThresholdPaise == 0L) {
+                        "Off (₹0)"
+                    } else {
+                        MoneyFormatter.formatInr(settings.lowBalanceThresholdPaise, trimZeroPaise = true)
+                    }
+                    SettingsRow(
+                        icon = Icons.Rounded.WarningAmber,
+                        title = "Low Money Threshold",
+                        subtitle = "Alert when remaining monthly budget drops to $thresholdText or below",
+                        onClick = { showLowBalanceDialog = true },
+                        testTag = "settings_low_balance_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRow(
+                        icon = Icons.Rounded.NotificationsActive,
+                        title = "Budget Warning Threshold",
+                        subtitle = "Turn budget bar amber at ${settings.budgetWarningPercent}% used",
+                        onClick = { showBudgetAlertPctDialog = true },
+                        testTag = "settings_budget_warning_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.AccountBalanceWallet,
+                        title = "Low & Over-Budget Indicators",
+                        subtitle = "Show warnings on Home, widget, and while adding expenses",
+                        checked = settings.warnOnInsufficientBalance,
+                        onCheckedChange = onWarnInsufficientToggle,
+                        testTag = "settings_warn_insufficient_switch"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Block,
+                        title = "Block Expenses Over Budget",
+                        subtitle = "Prevent saving an expense when it exceeds remaining monthly budget",
+                        checked = settings.blockInsufficientBalance,
+                        onCheckedChange = onBlockInsufficientToggle,
+                        testTag = "settings_block_insufficient_switch"
+                    )
+                }
+            }
+        }
+
+        // Transaction Defaults (shown when ledger features enabled)
+        if (activeMode.hasLedgerFeatures) {
+            item(key = "defaults_group") {
+                SettingsSectionCard(title = "Transaction Defaults (${activeMode.name})") {
+                    SettingsRow(
+                        icon = Icons.Rounded.Payments,
+                        title = "Default Payment Method",
+                        subtitle = settings.defaultPaymentMethod.label,
+                        onClick = { showDefaultPaymentDialog = true },
+                        testTag = "settings_default_payment_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRow(
+                        icon = Icons.Rounded.SwapVert,
+                        title = "Default Transaction Type",
+                        subtitle = settings.defaultTransactionType.label,
+                        onClick = { showDefaultTypeDialog = true },
+                        testTag = "settings_default_type_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Shield,
+                        title = "Confirm Before Deleting",
+                        subtitle = "Ask for confirmation before deleting records",
+                        checked = settings.confirmBeforeDelete,
+                        onCheckedChange = onConfirmBeforeDeleteToggle,
+                        testTag = "settings_confirm_delete_switch"
+                    )
+                }
             }
         }
 
         // Calendar, Categories & Widget
         item(key = "preferences_group") {
-            SettingsSectionCard(title = "Calendar, Categories & Widget") {
+            SettingsSectionCard(title = if (activeMode.hasLedgerFeatures) "Calendar, Categories & Widget" else "Calendar & Home Widget") {
                 SettingsRow(
                     icon = Icons.Rounded.DateRange,
                     title = "Date Format",
@@ -673,27 +808,102 @@ fun SettingsScreen(
                     onClick = { showFirstDayDialog = true },
                     testTag = "settings_first_day_row"
                 )
+                if (activeMode.hasLedgerFeatures) {
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRow(
+                        icon = Icons.Rounded.Category,
+                        title = "Manage Categories",
+                        subtitle = "Create, edit, or delete expense & income categories",
+                        onClick = onOpenCategories,
+                        testTag = "settings_categories_row"
+                    )
+                }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                SettingsRow(
-                    icon = Icons.Rounded.Category,
-                    title = "Manage Categories",
-                    subtitle = "Create, edit, or delete expense & income categories",
-                    onClick = onOpenCategories,
-                    testTag = "settings_categories_row"
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                SettingsRow(
-                    icon = Icons.Rounded.Widgets,
-                    title = "Add Home Screen Widget",
-                    subtitle = "Pin monthly remaining budget & quick + Add shortcut",
-                    onClick = {
-                        val pinned = SpendWiseWidgetUpdater.requestPinWidget(context)
-                        if (!pinned) {
-                            onShowMessage("Long-press your home screen and select Widgets → SpendWise")
+                // Add Home Screen Widget — blurred when already placed on Home, with informative toast on tap
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            val currentlyPinned = SpendWiseWidgetUpdater.isWidgetPinned(context)
+                            isWidgetOnHome = currentlyPinned
+                            if (currentlyPinned) {
+                                onShowMessage("Widget is already set on your home screen")
+                            } else {
+                                val pinned = SpendWiseWidgetUpdater.requestPinWidget(context)
+                                if (!pinned) {
+                                    onShowMessage("Long-press your home screen and select Widgets → SpendWise")
+                                }
+                            }
                         }
-                    },
-                    testTag = "settings_pin_widget_row"
-                )
+                        .testTag("settings_pin_widget_row")
+                ) {
+                    val blurredModifier = if (isWidgetOnHome) {
+                        val base = Modifier.alpha(0.50f)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            base.blur(1.4.dp)
+                        } else {
+                            base
+                        }
+                    } else {
+                        Modifier
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(blurredModifier)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Widgets,
+                            contentDescription = null,
+                            tint = semantic.iconAccent
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Add Home Screen Widget",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (isWidgetOnHome) {
+                                    "Already active on your home screen · follows your app theme"
+                                } else {
+                                    "Pin themed summary widget matching your active app color & mode"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (!isWidgetOnHome) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (isWidgetOnHome) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 14.dp)
+                                .testTag("settings_widget_already_set_badge")
+                        ) {
+                            Text(
+                                text = "Already on Home",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -724,22 +934,24 @@ fun SettingsScreen(
         // Export & Backup group
         item(key = "data_group") {
             SettingsSectionCard(title = "Export & Backup (Device Storage)") {
-                SettingsRow(
-                    icon = Icons.Rounded.ReceiptLong,
-                    title = "Export Bill / Statement (PDF)",
-                    subtitle = "Formatted SpendWise bill with app header, totals & itemized list",
-                    onClick = { showPdfBillDialog = true },
-                    testTag = "settings_export_pdf_row"
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                SettingsRow(
-                    icon = Icons.Rounded.FileDownload,
-                    title = "Export Transactions to CSV",
-                    subtitle = "UTF-8 Excel & Google Sheets file with plain INR numbers & summary",
-                    onClick = { showCsvRangeDialog = true },
-                    testTag = "settings_export_csv_row"
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                if (activeMode.hasLedgerFeatures) {
+                    SettingsRow(
+                        icon = Icons.Rounded.ReceiptLong,
+                        title = "Export Bill / Statement (PDF)",
+                        subtitle = "Formatted SpendWise bill with app header, totals & itemized list",
+                        onClick = { showPdfBillDialog = true },
+                        testTag = "settings_export_pdf_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRow(
+                        icon = Icons.Rounded.FileDownload,
+                        title = "Export Transactions to CSV",
+                        subtitle = "UTF-8 Excel & Google Sheets file with plain INR numbers & summary",
+                        onClick = { showCsvRangeDialog = true },
+                        testTag = "settings_export_csv_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                }
                 SettingsRow(
                     icon = Icons.Rounded.Backup,
                     title = "Full Backup (JSON)",
@@ -1027,6 +1239,69 @@ fun SettingsScreen(
                 showBudgetAlertPctDialog = false
             },
             onDismiss = { showBudgetAlertPctDialog = false }
+        )
+    }
+
+    // Stock Default Exchange Dialog
+    if (showStockExchangeDialog) {
+        SingleChoiceSettingsDialog(
+            title = "Default Stock Exchange",
+            options = StockExchange.entries,
+            selected = modeSettings.defaultExchange,
+            labelOf = { it.label },
+            onSelect = {
+                onStockDefaultExchangeChange(it)
+                showStockExchangeDialog = false
+            },
+            onDismiss = { showStockExchangeDialog = false }
+        )
+    }
+
+    // Stock Default Brokerage % Dialog
+    if (showStockBrokerageDialog) {
+        val options = listOf(0.0, 0.03, 0.05, 0.10, 0.25, 0.50)
+        SingleChoiceSettingsDialog(
+            title = "Default Brokerage & Charges",
+            options = options,
+            selected = options.minByOrNull { kotlin.math.abs(it - modeSettings.defaultBrokeragePercent) } ?: 0.05,
+            labelOf = { "${String.format(Locale.ENGLISH, "%.2f", it)}% per trade" },
+            onSelect = {
+                onStockBrokerageChange(it)
+                showStockBrokerageDialog = false
+            },
+            onDismiss = { showStockBrokerageDialog = false }
+        )
+    }
+
+    // Stock Target Annual Return % Dialog
+    if (showStockTargetReturnDialog) {
+        val options = listOf(8.0, 10.0, 12.0, 15.0, 18.0, 20.0, 25.0, 30.0)
+        SingleChoiceSettingsDialog(
+            title = "Target Annual Return Goal",
+            options = options,
+            selected = options.minByOrNull { kotlin.math.abs(it - modeSettings.targetAnnualReturnPercent) } ?: 12.0,
+            labelOf = { "${it.toInt()}% annual ROI" },
+            onSelect = {
+                onStockTargetReturnChange(it)
+                showStockTargetReturnDialog = false
+            },
+            onDismiss = { showStockTargetReturnDialog = false }
+        )
+    }
+
+    // Stock Stop-Loss Warning % Dialog
+    if (showStockStopLossDialog) {
+        val options = listOf(5.0, 8.0, 10.0, 12.0, 15.0, 20.0, 25.0, 30.0)
+        SingleChoiceSettingsDialog(
+            title = "Stop-Loss Warning Threshold",
+            options = options,
+            selected = options.minByOrNull { kotlin.math.abs(it - modeSettings.stopLossWarningPercent) } ?: 10.0,
+            labelOf = { "Alert when down -${it.toInt()}% or more" },
+            onSelect = {
+                onStockStopLossChange(it)
+                showStockStopLossDialog = false
+            },
+            onDismiss = { showStockStopLossDialog = false }
         )
     }
 

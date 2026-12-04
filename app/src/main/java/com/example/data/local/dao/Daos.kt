@@ -6,8 +6,10 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import com.example.data.local.entity.AppModeEntity
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.StockEntryEntity
 import com.example.data.local.entity.TransactionEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -16,8 +18,14 @@ interface CategoryDao {
     @Query("SELECT * FROM categories ORDER BY type ASC, sortOrder ASC, name ASC")
     fun observeAll(): Flow<List<CategoryEntity>>
 
+    @Query("SELECT * FROM categories WHERE modeId = 0 OR modeId = :modeId ORDER BY type ASC, sortOrder ASC, name ASC")
+    fun observeForMode(modeId: Long): Flow<List<CategoryEntity>>
+
     @Query("SELECT * FROM categories ORDER BY type ASC, sortOrder ASC, name ASC")
     suspend fun getAllSnapshot(): List<CategoryEntity>
+
+    @Query("SELECT * FROM categories WHERE modeId = 0 OR modeId = :modeId ORDER BY type ASC, sortOrder ASC, name ASC")
+    suspend fun getForModeSnapshot(modeId: Long): List<CategoryEntity>
 
     @Query("SELECT * FROM categories WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): CategoryEntity?
@@ -40,6 +48,9 @@ interface CategoryDao {
     @Query("DELETE FROM categories WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("DELETE FROM categories WHERE modeId = :modeId")
+    suspend fun deleteForMode(modeId: Long)
+
     @Query("DELETE FROM categories")
     suspend fun deleteAll()
 }
@@ -49,14 +60,26 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions ORDER BY timestampMillis DESC, id DESC")
     fun observeAll(): Flow<List<TransactionEntity>>
 
+    @Query("SELECT * FROM transactions WHERE modeId = :modeId ORDER BY timestampMillis DESC, id DESC")
+    fun observeForMode(modeId: Long): Flow<List<TransactionEntity>>
+
     @Query("SELECT * FROM transactions ORDER BY timestampMillis DESC, id DESC")
     suspend fun getAllSnapshot(): List<TransactionEntity>
+
+    @Query("SELECT * FROM transactions WHERE modeId = :modeId ORDER BY timestampMillis DESC, id DESC")
+    suspend fun getForModeSnapshot(modeId: Long): List<TransactionEntity>
 
     @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
     fun observeById(id: Long): Flow<TransactionEntity?>
 
     @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): TransactionEntity?
+
+    @Query(
+        "SELECT * FROM transactions WHERE modeId = :modeId AND timestampMillis >= :startMillis AND timestampMillis < :endExclusiveMillis " +
+            "ORDER BY timestampMillis DESC, id DESC"
+    )
+    suspend fun getInRangeForModeSnapshot(modeId: Long, startMillis: Long, endExclusiveMillis: Long): List<TransactionEntity>
 
     @Query(
         "SELECT * FROM transactions WHERE timestampMillis >= :startMillis AND timestampMillis < :endExclusiveMillis " +
@@ -82,6 +105,9 @@ interface TransactionDao {
     @Query("DELETE FROM transactions WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("DELETE FROM transactions WHERE modeId = :modeId")
+    suspend fun deleteForMode(modeId: Long)
+
     @Query("DELETE FROM transactions")
     suspend fun deleteAll()
 }
@@ -91,14 +117,20 @@ interface BudgetDao {
     @Query("SELECT * FROM budgets ORDER BY year DESC, month DESC, categoryId ASC")
     fun observeAll(): Flow<List<BudgetEntity>>
 
-    @Query("SELECT * FROM budgets WHERE year = :year AND month = :month ORDER BY categoryId ASC")
-    fun observeForMonth(year: Int, month: Int): Flow<List<BudgetEntity>>
+    @Query("SELECT * FROM budgets WHERE modeId = :modeId ORDER BY year DESC, month DESC, categoryId ASC")
+    fun observeForMode(modeId: Long): Flow<List<BudgetEntity>>
+
+    @Query("SELECT * FROM budgets WHERE modeId = :modeId AND year = :year AND month = :month ORDER BY categoryId ASC")
+    fun observeForMonth(modeId: Long, year: Int, month: Int): Flow<List<BudgetEntity>>
 
     @Query("SELECT * FROM budgets ORDER BY year DESC, month DESC, categoryId ASC")
     suspend fun getAllSnapshot(): List<BudgetEntity>
 
-    @Query("SELECT * FROM budgets WHERE year = :year AND month = :month ORDER BY categoryId ASC")
-    suspend fun getForMonthSnapshot(year: Int, month: Int): List<BudgetEntity>
+    @Query("SELECT * FROM budgets WHERE modeId = :modeId ORDER BY year DESC, month DESC, categoryId ASC")
+    suspend fun getForModeSnapshot(modeId: Long): List<BudgetEntity>
+
+    @Query("SELECT * FROM budgets WHERE modeId = :modeId AND year = :year AND month = :month ORDER BY categoryId ASC")
+    suspend fun getForMonthSnapshot(modeId: Long, year: Int, month: Int): List<BudgetEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(budget: BudgetEntity): Long
@@ -112,6 +144,81 @@ interface BudgetDao {
     @Query("DELETE FROM budgets WHERE categoryId = :categoryId")
     suspend fun deleteForCategory(categoryId: Long)
 
+    @Query("DELETE FROM budgets WHERE modeId = :modeId")
+    suspend fun deleteForMode(modeId: Long)
+
     @Query("DELETE FROM budgets")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface AppModeDao {
+    @Query("SELECT * FROM app_modes ORDER BY sortOrder ASC, id ASC")
+    fun observeAll(): Flow<List<AppModeEntity>>
+
+    @Query("SELECT * FROM app_modes ORDER BY sortOrder ASC, id ASC")
+    suspend fun getAllSnapshot(): List<AppModeEntity>
+
+    @Query("SELECT * FROM app_modes WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): AppModeEntity?
+
+    @Query("SELECT COUNT(*) FROM app_modes")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(mode: AppModeEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(mode: AppModeEntity): Long
+
+    @Update
+    suspend fun update(mode: AppModeEntity)
+
+    @Query("UPDATE app_modes SET settingsJson = :settingsJson WHERE id = :modeId")
+    suspend fun updateSettingsJson(modeId: Long, settingsJson: String)
+
+    @Query("DELETE FROM app_modes WHERE id = :id AND isDefault = 0")
+    suspend fun deleteCustomModeById(id: Long)
+
+    @Query("DELETE FROM app_modes WHERE isDefault = 0")
+    suspend fun deleteAllCustomModes()
+}
+
+@Dao
+interface StockEntryDao {
+    @Query("SELECT * FROM stock_entries WHERE modeId = :modeId ORDER BY tradeDateMillis DESC, id DESC")
+    fun observeForMode(modeId: Long): Flow<List<StockEntryEntity>>
+
+    @Query("SELECT * FROM stock_entries ORDER BY tradeDateMillis DESC, id DESC")
+    suspend fun getAllSnapshot(): List<StockEntryEntity>
+
+    @Query("SELECT * FROM stock_entries WHERE modeId = :modeId ORDER BY tradeDateMillis DESC, id DESC")
+    suspend fun getForModeSnapshot(modeId: Long): List<StockEntryEntity>
+
+    @Query("SELECT * FROM stock_entries WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): StockEntryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entry: StockEntryEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entries: List<StockEntryEntity>)
+
+    @Update
+    suspend fun update(entry: StockEntryEntity)
+
+    @Query("UPDATE stock_entries SET currentPricePaise = :newPricePaise WHERE modeId = :modeId AND UPPER(symbol) = UPPER(:symbol)")
+    suspend fun updateCurrentPriceForSymbol(modeId: Long, symbol: String, newPricePaise: Long)
+
+    @Delete
+    suspend fun delete(entry: StockEntryEntity)
+
+    @Query("DELETE FROM stock_entries WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM stock_entries WHERE modeId = :modeId")
+    suspend fun deleteForMode(modeId: Long)
+
+    @Query("DELETE FROM stock_entries")
     suspend fun deleteAll()
 }

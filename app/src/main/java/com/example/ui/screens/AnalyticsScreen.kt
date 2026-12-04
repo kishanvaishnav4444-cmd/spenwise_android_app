@@ -95,8 +95,6 @@ fun AnalyticsScreen(
     onPaymentMethodDrilldown: (PaymentMethod, Long, Long) -> Unit,
     onTransactionClick: (Long) -> Unit,
     onAddTransactionClick: () -> Unit,
-    onApplyMonthlyBudget: (year: Int, month: Int, limitPaise: Long) -> Unit,
-    onOpenBudgets: () -> Unit,
     bottomContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
@@ -172,17 +170,17 @@ fun AnalyticsScreen(
                 )
             }
 
-            // Still show the interactive Budget Planner even when a period has no transactions yet
-            snapshot?.budgetForecast?.let { forecast ->
-                item(key = "budget_planner_empty") {
-                    MonthlyBudgetPlannerCard(
-                        periodType = state.periodType,
-                        snapshot = snapshot,
-                        forecast = forecast,
-                        trimZeroPaise = trimZeroPaise,
-                        onApplyMonthlyBudget = onApplyMonthlyBudget,
-                        onOpenBudgets = onOpenBudgets
-                    )
+            // Still show the interactive Budget Planner when enabled in this mode
+            if (state.activeMode.enableNoSpendPlanner) {
+                snapshot?.budgetForecast?.let { forecast ->
+                    item(key = "budget_planner_empty") {
+                        MonthlyBudgetPlannerCard(
+                            periodType = state.periodType,
+                            snapshot = snapshot,
+                            forecast = forecast,
+                            trimZeroPaise = trimZeroPaise
+                        )
+                    }
                 }
             }
         } else {
@@ -266,17 +264,17 @@ fun AnalyticsScreen(
                 }
             }
 
-            // Period-Adaptive Budget Planner & No-Spend Days Calculator
-            snapshot.budgetForecast?.let { forecast ->
-                item(key = "budget_planner") {
-                    MonthlyBudgetPlannerCard(
-                        periodType = state.periodType,
-                        snapshot = snapshot,
-                        forecast = forecast,
-                        trimZeroPaise = trimZeroPaise,
-                        onApplyMonthlyBudget = onApplyMonthlyBudget,
-                        onOpenBudgets = onOpenBudgets
-                    )
+            // Period-Adaptive Budget Planner & No-Spend Days Calculator (when enabled for mode)
+            if (state.activeMode.enableNoSpendPlanner) {
+                snapshot.budgetForecast?.let { forecast ->
+                    item(key = "budget_planner") {
+                        MonthlyBudgetPlannerCard(
+                            periodType = state.periodType,
+                            snapshot = snapshot,
+                            forecast = forecast,
+                            trimZeroPaise = trimZeroPaise
+                        )
+                    }
                 }
             }
 
@@ -700,8 +698,8 @@ fun AnalyticsScreen(
                 }
             }
 
-            // Clickable Payment Method Breakdown Card
-            if (snapshot.paymentMethodBreakdown.isNotEmpty()) {
+            // Clickable Payment Method Breakdown Card (when enabled for mode)
+            if (state.activeMode.enablePaymentMethods && snapshot.paymentMethodBreakdown.isNotEmpty()) {
                 item(key = "payment_methods") {
                     PaymentMethodBreakdownCard(
                         items = snapshot.paymentMethodBreakdown,

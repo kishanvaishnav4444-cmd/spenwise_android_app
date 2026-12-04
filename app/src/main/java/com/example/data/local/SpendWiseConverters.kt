@@ -2,7 +2,9 @@ package com.example.data.local
 
 import androidx.room.TypeConverter
 import com.example.data.local.entity.CategoryEntity
+import com.example.domain.model.AppModeKind
 import com.example.domain.model.PaymentMethod
+import com.example.domain.model.StockAction
 import com.example.domain.model.TransactionType
 
 class SpendWiseConverters {
@@ -19,6 +21,20 @@ class SpendWiseConverters {
     @TypeConverter
     fun toPaymentMethod(value: String): PaymentMethod =
         runCatching { PaymentMethod.valueOf(value) }.getOrDefault(PaymentMethod.OTHER)
+
+    @TypeConverter
+    fun fromAppModeKind(value: AppModeKind): String = value.name
+
+    @TypeConverter
+    fun toAppModeKind(value: String): AppModeKind =
+        runCatching { AppModeKind.valueOf(value) }.getOrDefault(AppModeKind.CUSTOM)
+
+    @TypeConverter
+    fun fromStockAction(value: StockAction): String = value.name
+
+    @TypeConverter
+    fun toStockAction(value: String): StockAction =
+        runCatching { StockAction.valueOf(value) }.getOrDefault(StockAction.BUY)
 }
 
 object DefaultCategories {

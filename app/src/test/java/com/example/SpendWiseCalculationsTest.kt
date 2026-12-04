@@ -2,13 +2,21 @@ package com.example
 
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.StockEntryEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.domain.analytics.AnalyticsCalculator
 import com.example.domain.analytics.BudgetAlertState
+import com.example.domain.analytics.StockPortfolioCalculator
+import com.example.domain.model.AppSettings
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
+import com.example.domain.model.ModeSpecificSettings
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.PeriodType
+import com.example.domain.model.StockAction
+import com.example.domain.model.StockExchange
+import com.example.domain.model.ThemeMode
+import com.example.domain.model.ThemePalette
 import com.example.domain.model.TransactionType
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
@@ -445,5 +453,118 @@ class SpendWiseCalculationsTest {
         assertEquals(26, forecast.noSpendPlan!!.remainingDaysInMonth)
         assertEquals(25, forecast.noSpendPlan!!.affordableSpendDays)
         assertEquals(1, forecast.noSpendPlan!!.noSpendDaysNeeded)
+    }
+
+    @Test
+    fun `stock portfolio calculator computes total invested, profit, loss, stop-loss alerts, and monthly breakdown`() {
+        val empty = StockPortfolioCalculator.compute(emptyList(), zoneId = istZone)
+        assertEquals(0L, empty.totalInvestedAllTimePaise)
+        assertEquals(0L, empty.currentPortfolioValuePaise)
+        assertEquals(0.0, empty.overallReturnPercent, 0.001)
+        assertNull(empty.winRatePercent)
+
+        val entries = listOf(
+            // Jan 2026: Buy 10 TCS @ ₹3,000 (₹30,000 invested), CMP ₹3,600 -> +₹6,000 profit (+20%)
+            StockEntryEntity(
+                id = 1L,
+                symbol = "TCS",
+                companyName = "Tata Consultancy Services",
+                sector = "IT & Tech",
+                exchange = "NSE",
+                action = StockAction.BUY,
+                quantity = 10.0,
+                buyPricePaise = 300_000L,
+                currentPricePaise = 360_000L,
+                investedAmountPaise = 3_000_000L,
+                chargesPaise = 1_500L,
+                tradeDateMillis = DateUtils.toEpochMillis(LocalDate.of(2026, 1, 12), LocalTime.of(10, 0), istZone)
+            ),
+            // Feb 2026: Buy 20 HDFCBANK @ ₹1,500 (₹30,000 invested), CMP ₹1,200 -> -₹6,000 loss (-20%, breaches -10% stop-loss)
+            StockEntryEntity(
+                id = 2L,
+                symbol = "HDFCBANK",
+                companyName = "HDFC Bank",
+                sector = "Banking & Finance",
+                exchange = "NSE",
+                action = StockAction.BUY,
+                quantity = 20.0,
+                buyPricePaise = 150_000L,
+                currentPricePaise = 120_000L,
+                investedAmountPaise = 3_000_000L,
+                chargesPaise = 1_500L,
+                tradeDateMillis = DateUtils.toEpochMillis(LocalDate.of(2026, 2, 8), LocalTime.of(11, 0), istZone)
+            ),
+            // Mar 2026: Dividend from TCS ₹2,000
+            StockEntryEntity(
+                id = 3L,
+                symbol = "TCS",
+                companyName = "Tata Consultancy Services",
+                sector = "IT & Tech",
+                exchange = "NSE",
+                action = StockAction.DIVIDEND,
+                quantity = 10.0,
+                buyPricePaise = 20_000L,
+                currentPricePaise = 360_000L,
+                investedAmountPaise = 200_000L,
+                realizedPnlPaise = 200_000L,
+                tradeDateMillis = DateUtils.toEpochMillis(LocalDate.of(2026, 3, 20), LocalTime.of(14, 0), istZone)
+            )
+        )
+
+        val snap = StockPortfolioCalculator.compute(
+            entries = entries,
+            stopLossWarningPercent = 10.0,
+            includeUnrealizedInTotals = true,
+            zoneId = istZone
+        )
+
+        assertEquals(6_000_000L, snap.totalInvestedAllTimePaise)
+        assertEquals(6_000_000L, snap.openInvestedPaise)
+        assertEquals(6_000_000L, snap.currentPortfolioValuePaise) // ₹36,000 + ₹24,000
+        assertEquals(200_000L, snap.totalDividendPaise)
+        assertEquals(3_000L, snap.totalChargesPaise)
+        // TCS net = +600,000 + 200,000 - 1,500 = +798,500; HDFC net = -600,000 - 1,500 = -601,500
+        assertEquals(798_500L, snap.totalProfitPaise)
+        assertEquals(601_500L, snap.totalLossPaise)
+        assertEquals(197_000L, snap.netPnlPaise)
+        assertEquals(1, snap.winCount)
+        assertEquals(1, snap.lossCount)
+        assertEquals(50.0, snap.winRatePercent!!, 0.01)
+        assertEquals(1, snap.stopLossAlerts.size)
+        assertEquals("HDFCBANK", snap.stopLossAlerts.first().symbol)
+        assertEquals("TCS", snap.bestPerformer?.symbol)
+        assertEquals("HDFCBANK", snap.worstPerformer?.symbol)
+        assertEquals(3, snap.monthlyInvestments.size)
+        assertEquals(3_000_000L, snap.monthlyInvestments[0].investedPaise)
+        assertEquals(3_000_000L, snap.monthlyInvestments[1].investedPaise)
+        assertEquals(2, snap.sectorAllocations.size)
+    }
+
+    @Test
+    fun `mode specific settings round trip json and override app settings cleanly`() {
+        val custom = ModeSpecificSettings(
+            themeMode = ThemeMode.DARK,
+            themePalette = ThemePalette.MIDNIGHT_INDIGO,
+            hideBalances = true,
+            showDecimals = false,
+            lowBalanceThresholdPaise = 250_000L,
+            budgetWarningPercent = 85,
+            defaultExchange = StockExchange.ETF,
+            defaultBrokeragePercent = 0.10,
+            targetAnnualReturnPercent = 18.0,
+            stopLossWarningPercent = 12.0,
+            showUnrealizedInTotals = false
+        )
+
+        val restored = ModeSpecificSettings.fromJson(custom.toJson())
+        assertEquals(custom, restored)
+
+        val merged = restored.applyToAppSettings(AppSettings())
+        assertEquals(ThemeMode.DARK, merged.themeMode)
+        assertEquals(ThemePalette.MIDNIGHT_INDIGO, merged.themePalette)
+        assertTrue(merged.hideBalances)
+        assertFalse(merged.showDecimals)
+        assertEquals(250_000L, merged.lowBalanceThresholdPaise)
+        assertEquals(85, merged.budgetWarningPercent)
     }
 }

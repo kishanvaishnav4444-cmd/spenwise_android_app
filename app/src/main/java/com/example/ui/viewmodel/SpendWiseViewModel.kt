@@ -7,23 +7,31 @@ import com.example.data.export.BackupManager
 import com.example.data.export.BackupParseResult
 import com.example.data.export.PdfBillData
 import com.example.data.export.ValidatedBackupData
+import com.example.data.local.entity.AppModeEntity
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.StockEntryEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.data.repository.SpendWiseRepository
 import com.example.domain.analytics.AnalyticsCalculator
 import com.example.domain.analytics.AnalyticsSnapshot
 import com.example.domain.analytics.BudgetAlertState
 import com.example.domain.analytics.BudgetProgress
+import com.example.domain.analytics.StockDayGroup
+import com.example.domain.analytics.StockPeriodFilter
+import com.example.domain.analytics.StockPortfolioCalculator
+import com.example.domain.analytics.StockPortfolioSnapshot
 import com.example.domain.analytics.TransactionDayGroup
 import com.example.domain.model.AppSettings
 import com.example.domain.model.BalanceHealth
-import com.example.domain.model.BalanceStatus
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
 import com.example.domain.model.IconColorTheme
+import com.example.domain.model.ModeSpecificSettings
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.PeriodType
+import com.example.domain.model.StockAction
+import com.example.domain.model.StockExchange
 import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.ThemePalette
@@ -74,20 +82,23 @@ private data class PeriodSelection(
     val customEndDate: LocalDate = LocalDate.now()
 )
 
+private data class StockUiFilter(
+    val periodFilter: StockPeriodFilter = StockPeriodFilter.ALL_TIME,
+    val searchQuery: String = "",
+    val actionFilter: StockAction? = null
+)
+
 data class HomeUiState(
-    val periodType: PeriodType = PeriodType.MONTH,
-    val anchorDate: LocalDate = LocalDate.now(),
-    val customStartDate: LocalDate = defaultCustomStartDate(),
-    val customEndDate: LocalDate = LocalDate.now(),
+    val activeMode: AppModeEntity = AppModeEntity.defaultPersonal(),
     val analytics: AnalyticsSnapshot? = null,
     val balanceHealth: BalanceHealth = BalanceHealth(),
     val todaySpendPaise: Long = 0L,
     val overallMonthlyBudget: BudgetProgress? = null,
     val lowOrExceededBudgets: List<BudgetProgress> = emptyList(),
-    val periodTransactions: List<TransactionEntity> = emptyList(),
     val recentTransactions: List<TransactionEntity> = emptyList(),
     val categoriesById: Map<Long, CategoryEntity> = emptyMap(),
     val totalTransactionCount: Int = 0,
+    val stockSummary: StockPortfolioSnapshot? = null,
     val settings: AppSettings = AppSettings()
 )
 
@@ -115,6 +126,7 @@ data class BudgetsUiState(
 )
 
 data class AnalyticsUiState(
+    val activeMode: AppModeEntity = AppModeEntity.defaultPersonal(),
     val periodType: PeriodType = PeriodType.MONTH,
     val anchorDate: LocalDate = LocalDate.now(),
     val customStartDate: LocalDate = defaultCustomStartDate(),
@@ -124,10 +136,25 @@ data class AnalyticsUiState(
     val settings: AppSettings = AppSettings()
 )
 
+data class StockPortfolioUiState(
+    val activeMode: AppModeEntity = AppModeEntity.defaultStockMarket(),
+    val periodFilter: StockPeriodFilter = StockPeriodFilter.ALL_TIME,
+    val searchQuery: String = "",
+    val actionFilter: StockAction? = null,
+    val allTimeSnapshot: StockPortfolioSnapshot = StockPortfolioSnapshot(),
+    val periodSnapshot: StockPortfolioSnapshot = StockPortfolioSnapshot(),
+    val filteredDayGroups: List<StockDayGroup> = emptyList(),
+    val filteredTradeCount: Int = 0,
+    val totalTradeCount: Int = 0,
+    val modeSettings: ModeSpecificSettings = ModeSpecificSettings.defaultForStockMarket(),
+    val settings: AppSettings = AppSettings()
+)
+
 data class DatabaseStats(
     val transactionCount: Int = 0,
     val categoryCount: Int = 0,
-    val budgetCount: Int = 0
+    val budgetCount: Int = 0,
+    val stockEntryCount: Int = 0
 )
 
 class SpendWiseViewModel(
@@ -143,6 +170,19 @@ class SpendWiseViewModel(
     val settings: StateFlow<AppSettings> = repository.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettings())
 
+    val modes: StateFlow<List<AppModeEntity>> = repository.modes
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            listOf(AppModeEntity.defaultPersonal(), AppModeEntity.defaultStockMarket())
+        )
+
+    val activeMode: StateFlow<AppModeEntity> = repository.activeMode
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppModeEntity.defaultPersonal())
+
+    val activeModeSettings: StateFlow<ModeSpecificSettings> = repository.activeModeSettings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ModeSpecificSettings())
+
     val categories: StateFlow<List<CategoryEntity>> = repository.categories
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -152,9 +192,12 @@ class SpendWiseViewModel(
     val budgets: StateFlow<List<BudgetEntity>> = repository.budgets
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val _homePeriod = MutableStateFlow(PeriodSelection())
+    val stockEntries: StateFlow<List<StockEntryEntity>> = repository.stockEntries
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     private val _analyticsPeriod = MutableStateFlow(PeriodSelection())
     private val _budgetMonth = MutableStateFlow(YearMonth.now())
+    private val _stockFilter = MutableStateFlow(StockUiFilter())
 
     private val _transactionFilter = MutableStateFlow(TransactionFilter())
     val transactionFilter: StateFlow<TransactionFilter> = _transactionFilter.asStateFlow()
@@ -172,27 +215,40 @@ class SpendWiseViewModel(
             BalanceHealth()
         )
 
-    val homeState: StateFlow<HomeUiState> = combine(
+    private val homeLedgerInputs = combine(
         transactions,
         categories,
         budgets,
-        settings,
-        _homePeriod
-    ) { allTxs, allCats, allBudgets, appSettings, period ->
+        settings
+    ) { allTxs, allCats, allBudgets, appSettings ->
+        HomeLedgerBundle(allTxs, allCats, allBudgets, appSettings)
+    }
+
+    val homeState: StateFlow<HomeUiState> = combine(
+        homeLedgerInputs,
+        activeMode,
+        activeModeSettings,
+        stockEntries
+    ) { bundle, mode, modePrefs, stocks ->
+        val allTxs = bundle.transactions
+        val allCats = bundle.categories
+        val allBudgets = bundle.budgets
+        val appSettings = bundle.settings
+
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val catsById = allCats.associateBy { it.id }
+
+        // Home always displays the live current-month overview cleanly (no dead period tabs)
         val analytics = AnalyticsCalculator.computeAnalytics(
             allTransactions = allTxs,
             categoriesById = catsById,
-            periodType = period.type,
-            anchorDate = period.anchorDate,
+            periodType = PeriodType.MONTH,
+            anchorDate = today,
             firstDayOfWeek = appSettings.firstDayOfWeek,
             dateFormat = appSettings.dateFormat,
             zoneId = zone,
             today = today,
-            customStartDate = period.customStartDate,
-            customEndDate = period.customEndDate,
             budgets = allBudgets
         )
         val todayStart = DateUtils.startOfDayMillis(today, zone)
@@ -202,7 +258,6 @@ class SpendWiseViewModel(
             .filter { it.type == TransactionType.EXPENSE && it.timestampMillis >= todayStart && it.timestampMillis < todayEnd }
             .sumOf { it.amountPaise }
 
-        // Evaluate current-month budgets and unified monthly balance (Monthly Budget + Income - Expenses)
         val currentYm = YearMonth.from(today)
         val currentMonthRange = DateUtils.getPeriodRange(PeriodType.MONTH, currentYm.atDay(1), appSettings.firstDayOfWeek, zone)
         val currentMonthTxs = allTxs.filter {
@@ -232,28 +287,98 @@ class SpendWiseViewModel(
             .filter { it.alertState == BudgetAlertState.WARNING || it.alertState == BudgetAlertState.EXCEEDED }
             .sortedByDescending { it.percentageUsed }
 
-        val periodTxs = allTxs.filter {
-            it.timestampMillis >= analytics.periodRange.startMillis &&
-                it.timestampMillis < analytics.periodRange.endExclusiveMillis
+        val stockSummary = if (mode.enableInvestments) {
+            StockPortfolioCalculator.compute(
+                entries = stocks,
+                stopLossWarningPercent = modePrefs.stopLossWarningPercent,
+                includeUnrealizedInTotals = modePrefs.showUnrealizedInTotals,
+                periodFilter = StockPeriodFilter.ALL_TIME,
+                zoneId = zone,
+                today = today
+            )
+        } else {
+            null
         }
 
         HomeUiState(
-            periodType = period.type,
-            anchorDate = period.anchorDate,
-            customStartDate = period.customStartDate,
-            customEndDate = period.customEndDate,
+            activeMode = mode,
             analytics = analytics,
             balanceHealth = health,
             todaySpendPaise = todaySpend,
             overallMonthlyBudget = overallBudgetProgress,
             lowOrExceededBudgets = lowOrExceeded,
-            periodTransactions = periodTxs.take(10),
-            recentTransactions = allTxs.take(5),
+            recentTransactions = allTxs.take(6),
             categoriesById = catsById,
             totalTransactionCount = allTxs.size,
+            stockSummary = stockSummary,
             settings = appSettings
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+
+    val stockState: StateFlow<StockPortfolioUiState> = combine(
+        stockEntries,
+        activeMode,
+        activeModeSettings,
+        settings,
+        _stockFilter
+    ) { entries, mode, modePrefs, appSettings, filter ->
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+
+        val allTimeSnapshot = StockPortfolioCalculator.compute(
+            entries = entries,
+            stopLossWarningPercent = modePrefs.stopLossWarningPercent,
+            includeUnrealizedInTotals = modePrefs.showUnrealizedInTotals,
+            periodFilter = StockPeriodFilter.ALL_TIME,
+            zoneId = zone,
+            today = today
+        )
+        val periodSnapshot = if (filter.periodFilter == StockPeriodFilter.ALL_TIME) {
+            allTimeSnapshot
+        } else {
+            StockPortfolioCalculator.compute(
+                entries = entries,
+                stopLossWarningPercent = modePrefs.stopLossWarningPercent,
+                includeUnrealizedInTotals = modePrefs.showUnrealizedInTotals,
+                periodFilter = filter.periodFilter,
+                zoneId = zone,
+                today = today
+            )
+        }
+
+        val query = filter.searchQuery.trim().lowercase()
+        val filteredEntries = entries.filter { entry ->
+            val matchesAction = filter.actionFilter == null || entry.action == filter.actionFilter
+            val matchesQuery = query.isEmpty() ||
+                entry.symbol.lowercase().contains(query) ||
+                entry.companyName.lowercase().contains(query) ||
+                entry.sector.lowercase().contains(query) ||
+                entry.notes.lowercase().contains(query)
+            matchesAction && matchesQuery
+        }
+        val filteredSnapshot = StockPortfolioCalculator.compute(
+            entries = filteredEntries,
+            stopLossWarningPercent = modePrefs.stopLossWarningPercent,
+            includeUnrealizedInTotals = modePrefs.showUnrealizedInTotals,
+            periodFilter = StockPeriodFilter.ALL_TIME,
+            zoneId = zone,
+            today = today
+        )
+
+        StockPortfolioUiState(
+            activeMode = mode,
+            periodFilter = filter.periodFilter,
+            searchQuery = filter.searchQuery,
+            actionFilter = filter.actionFilter,
+            allTimeSnapshot = allTimeSnapshot,
+            periodSnapshot = periodSnapshot,
+            filteredDayGroups = filteredSnapshot.dayGroups,
+            filteredTradeCount = filteredEntries.size,
+            totalTradeCount = entries.size,
+            modeSettings = modePrefs,
+            settings = appSettings
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StockPortfolioUiState())
 
     val transactionsState: StateFlow<TransactionsUiState> = combine(
         transactions,
@@ -335,82 +460,152 @@ class SpendWiseViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BudgetsUiState())
 
     val analyticsState: StateFlow<AnalyticsUiState> = combine(
-        transactions,
-        categories,
-        budgets,
-        settings,
+        homeLedgerInputs,
+        activeMode,
         _analyticsPeriod
-    ) { allTxs, allCats, allBudgets, appSettings, period ->
-        val catsById = allCats.associateBy { it.id }
+    ) { bundle, mode, period ->
+        val catsById = bundle.categories.associateBy { it.id }
         val snapshot = AnalyticsCalculator.computeAnalytics(
-            allTransactions = allTxs,
+            allTransactions = bundle.transactions,
             categoriesById = catsById,
             periodType = period.type,
             anchorDate = period.anchorDate,
-            firstDayOfWeek = appSettings.firstDayOfWeek,
-            dateFormat = appSettings.dateFormat,
+            firstDayOfWeek = bundle.settings.firstDayOfWeek,
+            dateFormat = bundle.settings.dateFormat,
             customStartDate = period.customStartDate,
             customEndDate = period.customEndDate,
-            budgets = allBudgets
+            budgets = bundle.budgets
         )
         AnalyticsUiState(
+            activeMode = mode,
             periodType = period.type,
             anchorDate = period.anchorDate,
             customStartDate = period.customStartDate,
             customEndDate = period.customEndDate,
             snapshot = snapshot,
             categoriesById = catsById,
-            settings = appSettings
+            settings = bundle.settings
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AnalyticsUiState())
 
     val dbStats: StateFlow<DatabaseStats> = combine(
         transactions,
         categories,
-        budgets
-    ) { txs, cats, bdgs ->
-        DatabaseStats(txs.size, cats.size, bdgs.size)
+        budgets,
+        stockEntries
+    ) { txs, cats, bdgs, stocks ->
+        DatabaseStats(txs.size, cats.size, bdgs.size, stocks.size)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DatabaseStats())
 
-    // Period controls — Home
-    fun setHomePeriodType(type: PeriodType) {
-        _homePeriod.update { it.copy(type = type, anchorDate = LocalDate.now()) }
+    // Mode management
+    fun selectMode(modeId: Long) {
+        viewModelScope.launch {
+            val target = modes.value.firstOrNull { it.id == modeId }
+            repository.setActiveMode(modeId)
+            _transactionFilter.value = TransactionFilter()
+            _stockFilter.value = StockUiFilter()
+            if (target != null) {
+                _uiEvents.emit(UiEvent.ShowSnackbar("Switched to ${target.name} Mode", tone = ToastTone.INFO))
+            }
+        }
     }
 
-    fun setHomeCustomDateRange(start: LocalDate, end: LocalDate) {
-        val orderedStart = if (start.isAfter(end)) end else start
-        val orderedEnd = if (start.isAfter(end)) start else end
-        _homePeriod.update {
-            it.copy(
-                type = PeriodType.CUSTOM,
-                customStartDate = orderedStart,
-                customEndDate = orderedEnd
+    fun createCustomMode(
+        name: String,
+        iconKey: String,
+        colorArgb: Long,
+        enableExpenses: Boolean,
+        enableIncome: Boolean,
+        enableBudgets: Boolean,
+        enableAnalytics: Boolean,
+        enableInvestments: Boolean,
+        enablePaymentMethods: Boolean,
+        enableNoSpendPlanner: Boolean,
+        enableLowMoneyAlerts: Boolean,
+        initialSettings: ModeSpecificSettings,
+        onCreated: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.createCustomMode(
+                name = name,
+                iconKey = iconKey,
+                colorArgb = colorArgb,
+                enableExpenses = enableExpenses,
+                enableIncome = enableIncome,
+                enableBudgets = enableBudgets,
+                enableAnalytics = enableAnalytics,
+                enableInvestments = enableInvestments,
+                enablePaymentMethods = enablePaymentMethods,
+                enableNoSpendPlanner = enableNoSpendPlanner,
+                enableLowMoneyAlerts = enableLowMoneyAlerts,
+                initialSettings = initialSettings
             )
+            _transactionFilter.value = TransactionFilter()
+            _stockFilter.value = StockUiFilter()
+            _uiEvents.emit(UiEvent.ShowSnackbar("Created $name Mode", tone = ToastTone.SUCCESS))
+            onCreated()
         }
     }
 
-    fun shiftHomePeriod(delta: Long) {
-        _homePeriod.update { current ->
-            if (current.type == PeriodType.CUSTOM) {
-                val span = ChronoUnit.DAYS.between(current.customStartDate, current.customEndDate) + 1L
-                current.copy(
-                    customStartDate = current.customStartDate.plusDays(span * delta),
-                    customEndDate = current.customEndDate.plusDays(span * delta)
+    fun updateCustomMode(mode: AppModeEntity, onUpdated: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.updateCustomMode(mode)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Updated ${mode.name} Mode", tone = ToastTone.SUCCESS))
+            onUpdated()
+        }
+    }
+
+    fun deleteCustomMode(mode: AppModeEntity) {
+        viewModelScope.launch {
+            repository.deleteCustomMode(mode.id)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Deleted ${mode.name} Mode", tone = ToastTone.WARNING))
+        }
+    }
+
+    // Stock Market filters & CRUD
+    fun setStockPeriodFilter(filter: StockPeriodFilter) {
+        _stockFilter.update { it.copy(periodFilter = filter) }
+    }
+
+    fun setStockSearchQuery(query: String) {
+        _stockFilter.update { it.copy(searchQuery = query) }
+    }
+
+    fun setStockActionFilter(action: StockAction?) {
+        _stockFilter.update { it.copy(actionFilter = action) }
+    }
+
+    suspend fun getStockEntry(id: Long): StockEntryEntity? = repository.getStockEntryById(id)
+
+    fun saveStockEntry(entry: StockEntryEntity, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            val isNew = entry.id == 0L
+            if (isNew) {
+                repository.insertStockEntry(entry)
+            } else {
+                repository.updateStockEntry(entry)
+            }
+            _uiEvents.emit(
+                UiEvent.ShowSnackbar(
+                    if (isNew) "${entry.symbol.uppercase()} ${entry.action.shortLabel} saved" else "${entry.symbol.uppercase()} updated"
                 )
-            } else {
-                current.copy(anchorDate = DateUtils.shiftAnchorDate(current.anchorDate, current.type, delta))
-            }
+            )
+            onSaved()
         }
     }
 
-    fun resetHomeToToday() {
-        _homePeriod.update { current ->
-            if (current.type == PeriodType.CUSTOM) {
-                val today = LocalDate.now()
-                current.copy(customStartDate = defaultCustomStartDate(today), customEndDate = today)
-            } else {
-                current.copy(anchorDate = LocalDate.now())
-            }
+    fun updateStockCurrentPrice(symbol: String, newPricePaise: Long) {
+        viewModelScope.launch {
+            repository.updateStockCurrentPrice(symbol, newPricePaise)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Updated ${symbol.uppercase()} market price"))
+        }
+    }
+
+    fun deleteStockEntry(entry: StockEntryEntity, onDeleted: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.deleteStockEntry(entry)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Removed ${entry.symbol} entry", tone = ToastTone.INFO))
+            onDeleted()
         }
     }
 
@@ -506,14 +701,6 @@ class SpendWiseViewModel(
         _transactionFilter.value = TransactionFilter(
             type = TransactionType.EXPENSE,
             paymentMethod = paymentMethod,
-            startDateMillis = startMillis,
-            endDateExclusiveMillis = endExclusiveMillis,
-            sortOption = TransactionSortOption.DATE_DESC
-        )
-    }
-
-    fun applyDateRangeFilter(startMillis: Long, endExclusiveMillis: Long) {
-        _transactionFilter.value = TransactionFilter(
             startDateMillis = startMillis,
             endDateExclusiveMillis = endExclusiveMillis,
             sortOption = TransactionSortOption.DATE_DESC
@@ -635,7 +822,7 @@ class SpendWiseViewModel(
         }
     }
 
-    // Settings
+    // Per-Mode & Global Settings
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { repository.setThemeMode(mode) }
     }
@@ -643,7 +830,7 @@ class SpendWiseViewModel(
     fun setThemePalette(palette: ThemePalette) {
         viewModelScope.launch {
             repository.setThemePalette(palette)
-            _uiEvents.emit(UiEvent.ShowSnackbar("Applied ${palette.label} theme"))
+            _uiEvents.emit(UiEvent.ShowSnackbar("Applied ${palette.label} theme to ${activeMode.value.name}"))
         }
     }
 
@@ -672,11 +859,7 @@ class SpendWiseViewModel(
     fun setBiometricLockEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repository.setBiometricLockEnabled(enabled)
-            _uiEvents.emit(
-                UiEvent.ShowSnackbar(
-                    if (enabled) "App lock enabled" else "App lock disabled"
-                )
-            )
+            _uiEvents.emit(UiEvent.ShowSnackbar(if (enabled) "App lock enabled" else "App lock disabled"))
         }
     }
 
@@ -702,9 +885,7 @@ class SpendWiseViewModel(
         viewModelScope.launch {
             repository.setBlockInsufficientBalance(enabled)
             _uiEvents.emit(
-                UiEvent.ShowSnackbar(
-                    if (enabled) "Strict balance guard enabled" else "Strict balance guard disabled"
-                )
+                UiEvent.ShowSnackbar(if (enabled) "Strict balance guard enabled" else "Strict balance guard disabled")
             )
         }
     }
@@ -729,6 +910,36 @@ class SpendWiseViewModel(
         viewModelScope.launch { repository.setConfirmBeforeDelete(enabled) }
     }
 
+    // Stock Market per-mode settings
+    fun setStockDefaultExchange(exchange: StockExchange) {
+        viewModelScope.launch { repository.setStockDefaultExchange(exchange) }
+    }
+
+    fun setStockDefaultBrokeragePercent(percent: Double) {
+        viewModelScope.launch {
+            repository.setStockDefaultBrokeragePercent(percent)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Default brokerage set to ${String.format("%.2f", percent)}%"))
+        }
+    }
+
+    fun setStockTargetReturnPercent(percent: Double) {
+        viewModelScope.launch {
+            repository.setStockTargetReturnPercent(percent)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Target annual return set to ${percent.toInt()}%"))
+        }
+    }
+
+    fun setStockStopLossWarningPercent(percent: Double) {
+        viewModelScope.launch {
+            repository.setStockStopLossWarningPercent(percent)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Stop-loss warning set to -${percent.toInt()}%"))
+        }
+    }
+
+    fun setStockShowUnrealizedInTotals(enabled: Boolean) {
+        viewModelScope.launch { repository.setStockShowUnrealizedInTotals(enabled) }
+    }
+
     fun setDailyReminderConfig(enabled: Boolean, count: Int, times: List<String>) {
         viewModelScope.launch {
             repository.setDailyReminderConfig(enabled, count, times)
@@ -744,7 +955,7 @@ class SpendWiseViewModel(
     fun resetSettingsToDefaults() {
         viewModelScope.launch {
             repository.resetSettingsToDefaults()
-            _uiEvents.emit(UiEvent.ShowSnackbar("Settings reset to defaults", tone = ToastTone.INFO))
+            _uiEvents.emit(UiEvent.ShowSnackbar("Reset ${activeMode.value.name} settings to defaults", tone = ToastTone.INFO))
         }
     }
 
@@ -788,7 +999,7 @@ class SpendWiseViewModel(
         return repository.buildPdfBillForTransactions(
             transactions = filtered,
             periodLabel = periodLabel,
-            title = "Filtered Statement Bill",
+            title = "${activeMode.value.name} Filtered Statement",
             includeCategorySummary = true
         )
     }
@@ -830,6 +1041,7 @@ class SpendWiseViewModel(
         viewModelScope.launch {
             repository.deleteAllData()
             _transactionFilter.value = TransactionFilter()
+            _stockFilter.value = StockUiFilter()
             _uiEvents.emit(UiEvent.ShowSnackbar("All data cleared", tone = ToastTone.WARNING))
             onDone()
         }
@@ -851,3 +1063,10 @@ class SpendWiseViewModel(
         }
     }
 }
+
+private data class HomeLedgerBundle(
+    val transactions: List<TransactionEntity>,
+    val categories: List<CategoryEntity>,
+    val budgets: List<BudgetEntity>,
+    val settings: AppSettings
+)

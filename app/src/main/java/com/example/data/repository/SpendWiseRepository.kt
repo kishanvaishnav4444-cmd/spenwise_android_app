@@ -8,27 +8,36 @@ import com.example.data.export.PdfBillExporter
 import com.example.data.export.ValidatedBackupData
 import com.example.data.local.DefaultCategories
 import com.example.data.local.SpendWiseDatabase
+import com.example.data.local.entity.AppModeEntity
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.StockEntryEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.data.preferences.SettingsDataStore
 import com.example.domain.analytics.AnalyticsCalculator
+import com.example.domain.model.AppModeIds
+import com.example.domain.model.AppModeKind
 import com.example.domain.model.AppSettings
 import com.example.domain.model.BalanceHealth
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
 import com.example.domain.model.IconColorTheme
+import com.example.domain.model.ModeSpecificSettings
 import com.example.domain.model.PaymentMethod
+import com.example.domain.model.StockExchange
 import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.ThemePalette
 import com.example.domain.model.TransactionType
 import com.example.domain.util.DateUtils
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import java.time.YearMonth
 import java.time.ZoneId
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SpendWiseRepository(
     private val database: SpendWiseDatabase,
     private val settingsDataStore: SettingsDataStore,
@@ -38,14 +47,60 @@ class SpendWiseRepository(
     private val categoryDao = database.categoryDao()
     private val transactionDao = database.transactionDao()
     private val budgetDao = database.budgetDao()
+    private val appModeDao = database.appModeDao()
+    private val stockEntryDao = database.stockEntryDao()
 
-    val categories: Flow<List<CategoryEntity>> = categoryDao.observeAll()
-    val transactions: Flow<List<TransactionEntity>> = transactionDao.observeAll()
-    val budgets: Flow<List<BudgetEntity>> = budgetDao.observeAll()
-    val settings: Flow<AppSettings> = settingsDataStore.settingsFlow
+    val modes: Flow<List<AppModeEntity>> = appModeDao.observeAll()
+    val activeModeId: Flow<Long> = settingsDataStore.activeModeIdFlow
+
+    val activeMode: Flow<AppModeEntity> = combine(modes, activeModeId) { allModes, selectedId ->
+        allModes.firstOrNull { it.id == selectedId }
+            ?: allModes.firstOrNull { it.id == AppModeIds.PERSONAL }
+            ?: AppModeEntity.defaultPersonal()
+    }
+
+    val activeModeSettings: Flow<ModeSpecificSettings> = combine(
+        activeMode,
+        settingsDataStore.settingsFlow
+    ) { mode, globalSettings ->
+        val fallback = when (mode.kind) {
+            AppModeKind.STOCK_MARKET -> ModeSpecificSettings.defaultForStockMarket()
+            else -> ModeSpecificSettings.fromAppSettings(globalSettings)
+        }
+        mode.parsedSettings(fallback)
+    }
 
     /**
-     * Reactive current-month remaining funds computed strictly from Monthly Budget + Month Income - Month Expenses.
+     * Effective AppSettings for the currently active mode — merges global device settings
+     * (date format, first day of week, app lock, reminders, backup timestamp) with the active
+     * mode's independent per-mode theme, colors, alerts, and display preferences.
+     */
+    val settings: Flow<AppSettings> = combine(
+        settingsDataStore.settingsFlow,
+        activeModeSettings
+    ) { globalSettings, modePrefs ->
+        modePrefs.applyToAppSettings(globalSettings)
+    }
+
+    val categories: Flow<List<CategoryEntity>> = activeModeId.flatMapLatest { modeId ->
+        categoryDao.observeForMode(modeId)
+    }
+
+    val transactions: Flow<List<TransactionEntity>> = activeModeId.flatMapLatest { modeId ->
+        transactionDao.observeForMode(modeId)
+    }
+
+    val budgets: Flow<List<BudgetEntity>> = activeModeId.flatMapLatest { modeId ->
+        budgetDao.observeForMode(modeId)
+    }
+
+    val stockEntries: Flow<List<StockEntryEntity>> = activeModeId.flatMapLatest { modeId ->
+        stockEntryDao.observeForMode(modeId)
+    }
+
+    /**
+     * Reactive current-month remaining funds computed strictly from Monthly Budget + Month Income - Month Expenses
+     * scoped to the currently active mode.
      */
     val balanceHealth: Flow<BalanceHealth> = combine(transactions, budgets, settings) { allTxs, allBudgets, appSettings ->
         val zone = ZoneId.systemDefault()
@@ -72,18 +127,36 @@ class SpendWiseRepository(
         )
     }
 
+    suspend fun getActiveModeSnapshot(): AppModeEntity {
+        val activeId = settingsDataStore.getActiveModeIdSnapshot()
+        return appModeDao.getById(activeId)
+            ?: appModeDao.getById(AppModeIds.PERSONAL)
+            ?: AppModeEntity.defaultPersonal()
+    }
+
+    suspend fun getEffectiveSettingsSnapshot(): AppSettings {
+        val global = settingsDataStore.getSnapshot()
+        val mode = getActiveModeSnapshot()
+        val fallback = when (mode.kind) {
+            AppModeKind.STOCK_MARKET -> ModeSpecificSettings.defaultForStockMarket()
+            else -> ModeSpecificSettings.fromAppSettings(global)
+        }
+        return mode.parsedSettings(fallback).applyToAppSettings(global)
+    }
+
     suspend fun getAvailableBalancePaise(): Long {
         val zone = ZoneId.systemDefault()
         val currentYm = YearMonth.now(zone)
-        val appSettings = settingsDataStore.getSnapshot()
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        val appSettings = getEffectiveSettingsSnapshot()
         val monthRange = DateUtils.getPeriodRange(
             com.example.domain.model.PeriodType.MONTH,
             currentYm.atDay(1),
             appSettings.firstDayOfWeek,
             zone
         )
-        val monthTxs = transactionDao.getInRangeSnapshot(monthRange.startMillis, monthRange.endExclusiveMillis)
-        val overallBudgetPaise = budgetDao.getForMonthSnapshot(currentYm.year, currentYm.monthValue)
+        val monthTxs = transactionDao.getInRangeForModeSnapshot(modeId, monthRange.startMillis, monthRange.endExclusiveMillis)
+        val overallBudgetPaise = budgetDao.getForMonthSnapshot(modeId, currentYm.year, currentYm.monthValue)
             .firstOrNull { it.categoryId == BudgetEntity.OVERALL_CATEGORY_ID }
             ?.limitPaise ?: 0L
         val totals = AnalyticsCalculator.calculateTotals(monthTxs)
@@ -92,20 +165,169 @@ class SpendWiseRepository(
 
     fun observeTransactionById(id: Long): Flow<TransactionEntity?> = transactionDao.observeById(id)
 
-    fun observeBudgetsForMonth(year: Int, month: Int): Flow<List<BudgetEntity>> =
-        budgetDao.observeForMonth(year, month)
-
     suspend fun ensureDefaultCategoriesSeeded() {
         if (categoryDao.count() == 0) {
             categoryDao.insertAll(DefaultCategories.list())
         }
+        ensureDefaultModesSeeded()
     }
 
-    // Transactions
+    suspend fun ensureDefaultModesSeeded() {
+        val existingPersonal = appModeDao.getById(AppModeIds.PERSONAL)
+        if (existingPersonal == null) {
+            val currentGlobal = settingsDataStore.getSnapshot()
+            val personalJson = ModeSpecificSettings.fromAppSettings(currentGlobal).toJson()
+            appModeDao.insertIgnore(AppModeEntity.defaultPersonal(settingsJson = personalJson))
+        } else if (existingPersonal.settingsJson.isBlank()) {
+            val currentGlobal = settingsDataStore.getSnapshot()
+            appModeDao.updateSettingsJson(
+                AppModeIds.PERSONAL,
+                ModeSpecificSettings.fromAppSettings(currentGlobal).toJson()
+            )
+        }
+        if (appModeDao.getById(AppModeIds.STOCK_MARKET) == null) {
+            appModeDao.insertIgnore(AppModeEntity.defaultStockMarket())
+        }
+    }
+
+    // Mode management
+    suspend fun setActiveMode(modeId: Long) {
+        val target = appModeDao.getById(modeId) ?: return
+        settingsDataStore.setActiveModeId(target.id)
+        onLedgerDataChanged()
+    }
+
+    suspend fun createCustomMode(
+        name: String,
+        iconKey: String,
+        colorArgb: Long,
+        enableExpenses: Boolean,
+        enableIncome: Boolean,
+        enableBudgets: Boolean,
+        enableAnalytics: Boolean,
+        enableInvestments: Boolean,
+        enablePaymentMethods: Boolean,
+        enableNoSpendPlanner: Boolean,
+        enableLowMoneyAlerts: Boolean,
+        initialSettings: ModeSpecificSettings
+    ): Long {
+        val existingCount = appModeDao.count()
+        val entity = AppModeEntity(
+            name = name.trim(),
+            kind = AppModeKind.CUSTOM,
+            iconKey = iconKey,
+            colorArgb = colorArgb,
+            enableExpenses = enableExpenses,
+            enableIncome = enableIncome,
+            enableBudgets = enableBudgets,
+            enableAnalytics = enableAnalytics,
+            enableInvestments = enableInvestments,
+            enablePaymentMethods = enablePaymentMethods,
+            enableNoSpendPlanner = enableNoSpendPlanner,
+            enableLowMoneyAlerts = enableLowMoneyAlerts,
+            settingsJson = initialSettings.toJson(),
+            isDefault = false,
+            sortOrder = existingCount + 1
+        )
+        val newId = appModeDao.upsert(entity)
+        settingsDataStore.setActiveModeId(newId)
+        onLedgerDataChanged()
+        return newId
+    }
+
+    suspend fun updateCustomMode(mode: AppModeEntity) {
+        appModeDao.update(mode)
+        onLedgerDataChanged()
+    }
+
+    suspend fun deleteCustomMode(modeId: Long) {
+        val mode = appModeDao.getById(modeId) ?: return
+        if (mode.isDefault) return
+        database.withTransaction {
+            transactionDao.deleteForMode(modeId)
+            budgetDao.deleteForMode(modeId)
+            stockEntryDao.deleteForMode(modeId)
+            categoryDao.deleteForMode(modeId)
+            appModeDao.deleteCustomModeById(modeId)
+        }
+        if (settingsDataStore.getActiveModeIdSnapshot() == modeId) {
+            settingsDataStore.setActiveModeId(AppModeIds.PERSONAL)
+        }
+        onLedgerDataChanged()
+    }
+
+    private suspend fun updateActiveModeSettings(transform: (ModeSpecificSettings) -> ModeSpecificSettings) {
+        val mode = getActiveModeSnapshot()
+        val global = settingsDataStore.getSnapshot()
+        val fallback = when (mode.kind) {
+            AppModeKind.STOCK_MARKET -> ModeSpecificSettings.defaultForStockMarket()
+            else -> ModeSpecificSettings.fromAppSettings(global)
+        }
+        val current = mode.parsedSettings(fallback)
+        val updated = transform(current)
+        appModeDao.updateSettingsJson(mode.id, updated.toJson())
+
+        // Keep Personal Mode mirrored to DataStore for legacy backup/restore compatibility
+        if (mode.id == AppModeIds.PERSONAL) {
+            settingsDataStore.applyRestoredSettings(updated.applyToAppSettings(global))
+        }
+        onLedgerDataChanged()
+    }
+
+    // Stock Market Entries CRUD
+    suspend fun getStockEntryById(id: Long): StockEntryEntity? = stockEntryDao.getById(id)
+
+    suspend fun insertStockEntry(entry: StockEntryEntity): Long {
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        val normalized = entry.copy(
+            modeId = if (entry.modeId > 0L) entry.modeId else modeId,
+            symbol = entry.symbol.trim().uppercase()
+        )
+        val id = stockEntryDao.insert(normalized)
+        // Propagate latest entered currentPricePaise across open entries of the same ticker
+        if (normalized.currentPricePaise > 0L) {
+            stockEntryDao.updateCurrentPriceForSymbol(
+                modeId = normalized.modeId,
+                symbol = normalized.symbol,
+                newPricePaise = normalized.currentPricePaise
+            )
+        }
+        onLedgerDataChanged()
+        return id
+    }
+
+    suspend fun updateStockEntry(entry: StockEntryEntity) {
+        val normalized = entry.copy(symbol = entry.symbol.trim().uppercase())
+        stockEntryDao.update(normalized)
+        if (normalized.currentPricePaise > 0L) {
+            stockEntryDao.updateCurrentPriceForSymbol(
+                modeId = normalized.modeId,
+                symbol = normalized.symbol,
+                newPricePaise = normalized.currentPricePaise
+            )
+        }
+        onLedgerDataChanged()
+    }
+
+    suspend fun updateStockCurrentPrice(symbol: String, newPricePaise: Long) {
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        stockEntryDao.updateCurrentPriceForSymbol(modeId, symbol.trim().uppercase(), newPricePaise.coerceAtLeast(0L))
+        onLedgerDataChanged()
+    }
+
+    suspend fun deleteStockEntry(entry: StockEntryEntity) {
+        stockEntryDao.delete(entry)
+        onLedgerDataChanged()
+    }
+
+    // Transactions (scoped to active mode)
     suspend fun getTransactionById(id: Long): TransactionEntity? = transactionDao.getById(id)
 
-    suspend fun insertTransaction(transaction: TransactionEntity): Long =
-        transactionDao.insert(transaction).also { onLedgerDataChanged() }
+    suspend fun insertTransaction(transaction: TransactionEntity): Long {
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        val scoped = if (transaction.id == 0L) transaction.copy(modeId = modeId) else transaction
+        return transactionDao.insert(scoped).also { onLedgerDataChanged() }
+    }
 
     suspend fun updateTransaction(transaction: TransactionEntity) {
         transactionDao.update(transaction.copy(updatedAtMillis = System.currentTimeMillis()))
@@ -126,8 +348,11 @@ class SpendWiseRepository(
     suspend fun countTransactionsForCategory(categoryId: Long): Int =
         categoryDao.countTransactionsUsingCategory(categoryId)
 
-    suspend fun insertCategory(category: CategoryEntity): Long =
-        categoryDao.insert(category)
+    suspend fun insertCategory(category: CategoryEntity): Long {
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        val scoped = if (modeId == AppModeIds.PERSONAL) category.copy(modeId = 0L) else category.copy(modeId = modeId)
+        return categoryDao.insert(scoped)
+    }
 
     suspend fun updateCategory(category: CategoryEntity) {
         categoryDao.update(category)
@@ -159,9 +384,10 @@ class SpendWiseRepository(
         onLedgerDataChanged()
     }
 
-    // Budgets
+    // Budgets (scoped to active mode)
     suspend fun upsertBudget(year: Int, month: Int, categoryId: Long, limitPaise: Long) {
-        val existing = budgetDao.getForMonthSnapshot(year, month)
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        val existing = budgetDao.getForMonthSnapshot(modeId, year, month)
             .firstOrNull { it.categoryId == categoryId }
         val entity = if (existing != null) {
             existing.copy(limitPaise = limitPaise)
@@ -170,7 +396,8 @@ class SpendWiseRepository(
                 year = year,
                 month = month,
                 categoryId = categoryId,
-                limitPaise = limitPaise
+                limitPaise = limitPaise,
+                modeId = modeId
             )
         }
         budgetDao.upsert(entity)
@@ -183,11 +410,12 @@ class SpendWiseRepository(
     }
 
     suspend fun copyPreviousMonthBudgets(targetYear: Int, targetMonth: Int): Int {
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
         val prevYm = YearMonth.of(targetYear, targetMonth).minusMonths(1)
-        val prevBudgets = budgetDao.getForMonthSnapshot(prevYm.year, prevYm.monthValue)
+        val prevBudgets = budgetDao.getForMonthSnapshot(modeId, prevYm.year, prevYm.monthValue)
         if (prevBudgets.isEmpty()) return 0
 
-        val currentExisting = budgetDao.getForMonthSnapshot(targetYear, targetMonth)
+        val currentExisting = budgetDao.getForMonthSnapshot(modeId, targetYear, targetMonth)
             .associateBy { it.categoryId }
 
         val toUpsert = prevBudgets.map { prev ->
@@ -197,7 +425,8 @@ class SpendWiseRepository(
                 year = targetYear,
                 month = targetMonth,
                 categoryId = prev.categoryId,
-                limitPaise = prev.limitPaise
+                limitPaise = prev.limitPaise,
+                modeId = modeId
             )
         }
         database.withTransaction {
@@ -207,29 +436,62 @@ class SpendWiseRepository(
         return toUpsert.size
     }
 
-    // Settings
-    suspend fun setThemeMode(mode: ThemeMode) = settingsDataStore.setThemeMode(mode)
-    suspend fun setThemePalette(palette: ThemePalette) = settingsDataStore.setThemePalette(palette)
-    suspend fun setTextColorTheme(theme: TextColorTheme) = settingsDataStore.setTextColorTheme(theme)
-    suspend fun setIconColorTheme(theme: IconColorTheme) = settingsDataStore.setIconColorTheme(theme)
-    suspend fun setDateFormat(format: DateFormatOption) = settingsDataStore.setDateFormat(format)
-    suspend fun setFirstDayOfWeek(option: FirstDayOfWeekOption) = settingsDataStore.setFirstDayOfWeek(option)
+    // Per-Mode Settings (independent for each mode!)
+    suspend fun setThemeMode(mode: ThemeMode) = updateActiveModeSettings { it.copy(themeMode = mode) }
+    suspend fun setThemePalette(palette: ThemePalette) = updateActiveModeSettings { it.copy(themePalette = palette) }
+    suspend fun setTextColorTheme(theme: TextColorTheme) = updateActiveModeSettings { it.copy(textColorTheme = theme) }
+    suspend fun setIconColorTheme(theme: IconColorTheme) = updateActiveModeSettings { it.copy(iconColorTheme = theme) }
+    suspend fun setLowBalanceThresholdPaise(paise: Long) = updateActiveModeSettings {
+        it.copy(lowBalanceThresholdPaise = paise.coerceAtLeast(0L))
+    }
+    suspend fun setBudgetWarningPercent(percent: Int) = updateActiveModeSettings {
+        it.copy(budgetWarningPercent = percent.coerceIn(50, 95))
+    }
+    suspend fun setWarnOnInsufficientBalance(enabled: Boolean) = updateActiveModeSettings {
+        it.copy(warnOnInsufficientBalance = enabled)
+    }
+    suspend fun setBlockInsufficientBalance(enabled: Boolean) = updateActiveModeSettings {
+        it.copy(blockInsufficientBalance = enabled)
+    }
+    suspend fun setDefaultPaymentMethod(method: PaymentMethod) = updateActiveModeSettings {
+        it.copy(defaultPaymentMethod = method)
+    }
+    suspend fun setDefaultTransactionType(type: TransactionType) = updateActiveModeSettings {
+        it.copy(defaultTransactionType = type)
+    }
+    suspend fun setHideBalances(hidden: Boolean) = updateActiveModeSettings { it.copy(hideBalances = hidden) }
+    suspend fun setShowDecimals(show: Boolean) = updateActiveModeSettings { it.copy(showDecimals = show) }
+    suspend fun setConfirmBeforeDelete(enabled: Boolean) = updateActiveModeSettings {
+        it.copy(confirmBeforeDelete = enabled)
+    }
+
+    // Stock Market / Investment per-mode settings
+    suspend fun setStockDefaultExchange(exchange: StockExchange) = updateActiveModeSettings {
+        it.copy(defaultExchange = exchange)
+    }
+    suspend fun setStockDefaultBrokeragePercent(percent: Double) = updateActiveModeSettings {
+        it.copy(defaultBrokeragePercent = percent.coerceIn(0.0, 5.0))
+    }
+    suspend fun setStockTargetReturnPercent(percent: Double) = updateActiveModeSettings {
+        it.copy(targetAnnualReturnPercent = percent.coerceIn(1.0, 200.0))
+    }
+    suspend fun setStockStopLossWarningPercent(percent: Double) = updateActiveModeSettings {
+        it.copy(stopLossWarningPercent = percent.coerceIn(1.0, 90.0))
+    }
+    suspend fun setStockShowUnrealizedInTotals(enabled: Boolean) = updateActiveModeSettings {
+        it.copy(showUnrealizedInTotals = enabled)
+    }
+
+    // Global Device Settings
+    suspend fun setDateFormat(format: DateFormatOption) {
+        settingsDataStore.setDateFormat(format)
+        onLedgerDataChanged()
+    }
+    suspend fun setFirstDayOfWeek(option: FirstDayOfWeekOption) {
+        settingsDataStore.setFirstDayOfWeek(option)
+        onLedgerDataChanged()
+    }
     suspend fun setBiometricLockEnabled(enabled: Boolean) = settingsDataStore.setBiometricLockEnabled(enabled)
-    suspend fun setLowBalanceThresholdPaise(paise: Long) {
-        settingsDataStore.setLowBalanceThresholdPaise(paise)
-        onLedgerDataChanged()
-    }
-    suspend fun setBudgetWarningPercent(percent: Int) {
-        settingsDataStore.setBudgetWarningPercent(percent)
-        onLedgerDataChanged()
-    }
-    suspend fun setWarnOnInsufficientBalance(enabled: Boolean) = settingsDataStore.setWarnOnInsufficientBalance(enabled)
-    suspend fun setBlockInsufficientBalance(enabled: Boolean) = settingsDataStore.setBlockInsufficientBalance(enabled)
-    suspend fun setDefaultPaymentMethod(method: PaymentMethod) = settingsDataStore.setDefaultPaymentMethod(method)
-    suspend fun setDefaultTransactionType(type: TransactionType) = settingsDataStore.setDefaultTransactionType(type)
-    suspend fun setHideBalances(hidden: Boolean) = settingsDataStore.setHideBalances(hidden)
-    suspend fun setShowDecimals(show: Boolean) = settingsDataStore.setShowDecimals(show)
-    suspend fun setConfirmBeforeDelete(enabled: Boolean) = settingsDataStore.setConfirmBeforeDelete(enabled)
 
     suspend fun setDailyReminderConfig(enabled: Boolean, count: Int, times: List<String>) {
         settingsDataStore.setDailyReminderConfig(enabled, count, times)
@@ -237,12 +499,20 @@ class SpendWiseRepository(
     }
 
     suspend fun resetSettingsToDefaults() {
-        settingsDataStore.resetPreferencesPreserveBackupTimestamp()
-        onRemindersChanged(settingsDataStore.getSnapshot())
+        val mode = getActiveModeSnapshot()
+        val defaultModePrefs = when (mode.kind) {
+            AppModeKind.STOCK_MARKET -> ModeSpecificSettings.defaultForStockMarket()
+            else -> ModeSpecificSettings()
+        }
+        appModeDao.updateSettingsJson(mode.id, defaultModePrefs.toJson())
+        if (mode.id == AppModeIds.PERSONAL) {
+            settingsDataStore.resetPreferencesPreserveBackupTimestamp()
+            onRemindersChanged(settingsDataStore.getSnapshot())
+        }
         onLedgerDataChanged()
     }
 
-    // CSV Export
+    // CSV Export (scoped to active mode)
     suspend fun exportTransactionsCsv(
         startMillis: Long,
         endExclusiveMillis: Long,
@@ -250,9 +520,10 @@ class SpendWiseRepository(
         includeSummaryRow: Boolean = true,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): Pair<String, Int> {
-        val settings = settingsDataStore.getSnapshot()
-        val categoriesById = categoryDao.getAllSnapshot().associateBy { it.id }
-        val txs = transactionDao.getInRangeSnapshot(startMillis, endExclusiveMillis)
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        val settings = getEffectiveSettingsSnapshot()
+        val categoriesById = categoryDao.getForModeSnapshot(modeId).associateBy { it.id }
+        val txs = transactionDao.getInRangeForModeSnapshot(modeId, startMillis, endExclusiveMillis)
             .let { list -> if (typeFilter != null) list.filter { it.type == typeFilter } else list }
         val csv = CsvExporter.generateCsv(
             transactions = txs,
@@ -269,8 +540,9 @@ class SpendWiseRepository(
         includeSummaryRow: Boolean = true,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): Pair<String, Int> {
-        val settings = settingsDataStore.getSnapshot()
-        val categoriesById = categoryDao.getAllSnapshot().associateBy { it.id }
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        val settings = getEffectiveSettingsSnapshot()
+        val categoriesById = categoryDao.getForModeSnapshot(modeId).associateBy { it.id }
         val csv = CsvExporter.generateCsv(
             transactions = filteredTransactions,
             categoriesById = categoriesById,
@@ -281,7 +553,7 @@ class SpendWiseRepository(
         return csv to filteredTransactions.size
     }
 
-    // PDF Bill Export
+    // PDF Bill Export (scoped to active mode)
     private data class PdfBudgetContext(
         val overallBudgetPaise: Long?,
         val budgetPeriodLabel: String?,
@@ -348,12 +620,14 @@ class SpendWiseRepository(
         includeCategorySummary: Boolean = true,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): PdfBillData {
-        val settings = settingsDataStore.getSnapshot()
-        val categoriesById = categoryDao.getAllSnapshot().associateBy { it.id }
-        val allTransactions = transactionDao.getAllSnapshot()
-        val allBudgets = budgetDao.getAllSnapshot()
+        val mode = getActiveModeSnapshot()
+        val modeId = mode.id
+        val settings = getEffectiveSettingsSnapshot()
+        val categoriesById = categoryDao.getForModeSnapshot(modeId).associateBy { it.id }
+        val allTransactions = transactionDao.getForModeSnapshot(modeId)
+        val allBudgets = budgetDao.getForModeSnapshot(modeId)
 
-        val allInRange = transactionDao.getInRangeSnapshot(startMillis, endExclusiveMillis)
+        val allInRange = transactionDao.getInRangeForModeSnapshot(modeId, startMillis, endExclusiveMillis)
         val txs = if (typeFilter != null) allInRange.filter { it.type == typeFilter } else allInRange
         val periodUnfilteredIncome = allInRange
             .filter { it.type == TransactionType.INCOME }
@@ -386,9 +660,9 @@ class SpendWiseRepository(
             budgetCtx.budgetSpentPaise
         }
         val billTitle = when (typeFilter) {
-            TransactionType.EXPENSE -> "Expense Bill & Summary"
-            TransactionType.INCOME -> "Income Statement"
-            null -> "Personal Finance Bill & Statement"
+            TransactionType.EXPENSE -> "${mode.name} Expense Bill & Summary"
+            TransactionType.INCOME -> "${mode.name} Income Statement"
+            null -> "${mode.name} Finance Bill & Statement"
         }
         return PdfBillExporter.buildBillData(
             transactions = txs,
@@ -415,10 +689,11 @@ class SpendWiseRepository(
         isSingleReceipt: Boolean = false,
         zoneId: ZoneId = ZoneId.systemDefault()
     ): PdfBillData {
-        val settings = settingsDataStore.getSnapshot()
-        val categoriesById = categoryDao.getAllSnapshot().associateBy { it.id }
-        val allTransactions = transactionDao.getAllSnapshot()
-        val allBudgets = budgetDao.getAllSnapshot()
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        val settings = getEffectiveSettingsSnapshot()
+        val categoriesById = categoryDao.getForModeSnapshot(modeId).associateBy { it.id }
+        val allTransactions = transactionDao.getForModeSnapshot(modeId)
+        val allBudgets = budgetDao.getForModeSnapshot(modeId)
 
         val uniqueMonths = transactions
             .map { YearMonth.from(DateUtils.toLocalDate(it.timestampMillis, zoneId)) }
@@ -447,14 +722,15 @@ class SpendWiseRepository(
         endExclusiveMillis: Long,
         typeFilter: TransactionType? = null
     ): Int {
-        val txs = transactionDao.getInRangeSnapshot(startMillis, endExclusiveMillis)
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        val txs = transactionDao.getInRangeForModeSnapshot(modeId, startMillis, endExclusiveMillis)
         return if (typeFilter != null) txs.count { it.type == typeFilter } else txs.size
     }
 
     // Full JSON Backup & Restore
     suspend fun createFullBackupJson(): String {
         val now = System.currentTimeMillis()
-        val settings = settingsDataStore.getSnapshot()
+        val settings = getEffectiveSettingsSnapshot()
         val cats = categoryDao.getAllSnapshot()
         val txs = transactionDao.getAllSnapshot()
         val bdgs = budgetDao.getAllSnapshot()
@@ -479,6 +755,10 @@ class SpendWiseRepository(
             budgetDao.insertAll(validated.budgets)
         }
         settingsDataStore.applyRestoredSettings(validated.settings)
+        appModeDao.updateSettingsJson(
+            AppModeIds.PERSONAL,
+            ModeSpecificSettings.fromAppSettings(validated.settings).toJson()
+        )
         onRemindersChanged(validated.settings)
         onLedgerDataChanged()
     }
@@ -487,10 +767,14 @@ class SpendWiseRepository(
         database.withTransaction {
             transactionDao.deleteAll()
             budgetDao.deleteAll()
+            stockEntryDao.deleteAll()
             categoryDao.deleteAll()
+            appModeDao.deleteAllCustomModes()
             categoryDao.insertAll(DefaultCategories.list())
         }
         settingsDataStore.resetAll()
+        appModeDao.updateSettingsJson(AppModeIds.PERSONAL, ModeSpecificSettings().toJson())
+        appModeDao.updateSettingsJson(AppModeIds.STOCK_MARKET, ModeSpecificSettings.defaultForStockMarket().toJson())
         onRemindersChanged(AppSettings())
         onLedgerDataChanged()
     }

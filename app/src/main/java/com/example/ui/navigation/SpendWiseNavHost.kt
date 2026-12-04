@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.ShowChart
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Analytics
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -80,16 +82,23 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.example.data.local.entity.BudgetEntity
+import com.example.data.local.entity.AppModeEntity
+import com.example.data.local.entity.StockEntryEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.domain.model.TransactionType
 import com.example.ui.screens.AboutScreen
+import com.example.ui.screens.AddEditStockEntryScreen
 import com.example.ui.screens.AddEditTransactionScreen
 import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.BudgetsScreen
 import com.example.ui.screens.CategoriesScreen
+import com.example.ui.screens.CustomModeBuilderScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.ModeSwitcherSheet
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.StockAnalyticsScreen
+import com.example.ui.screens.StockPortfolioHomeScreen
+import com.example.ui.screens.StockTradesLedgerScreen
 import com.example.ui.screens.TransactionDetailScreen
 import com.example.ui.screens.TransactionsScreen
 import com.example.ui.theme.SpendWiseThemeExtras
@@ -110,9 +119,15 @@ object SpendWiseRoutes {
     const val TRANSACTION_DETAIL = "transaction_detail/{txId}"
     const val CATEGORIES = "categories"
     const val ABOUT = "about"
+    const val STOCK_ADD = "stock_add"
+    const val STOCK_EDIT = "stock_edit/{entryId}"
+    const val CUSTOM_MODE_CREATE = "custom_mode_create"
+    const val CUSTOM_MODE_EDIT = "custom_mode_edit/{modeId}"
 
     fun editTransaction(id: Long) = "edit_transaction/$id"
     fun transactionDetail(id: Long) = "transaction_detail/$id"
+    fun editStockEntry(id: Long) = "stock_edit/$id"
+    fun editCustomMode(id: Long) = "custom_mode_edit/$id"
 }
 
 private data class MainNavTab(
@@ -122,17 +137,60 @@ private data class MainNavTab(
     val unselectedIcon: ImageVector
 )
 
-private val mainTabs = listOf(
-    MainNavTab(SpendWiseRoutes.HOME, "Home", Icons.Rounded.Home, Icons.Outlined.Home),
-    MainNavTab(
-        SpendWiseRoutes.TRANSACTIONS,
-        "Transactions",
-        Icons.AutoMirrored.Rounded.ReceiptLong,
-        Icons.AutoMirrored.Outlined.ReceiptLong
-    ),
-    MainNavTab(SpendWiseRoutes.ANALYTICS, "Analytics", Icons.Rounded.Analytics, Icons.Outlined.Analytics),
-    MainNavTab(SpendWiseRoutes.BUDGETS, "Budgets", Icons.Rounded.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet),
-    MainNavTab(SpendWiseRoutes.SETTINGS, "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
+private fun buildTabsForMode(mode: AppModeEntity): List<MainNavTab> {
+    if (mode.isStockFocused) {
+        return buildList {
+            add(MainNavTab(SpendWiseRoutes.HOME, "Portfolio", Icons.Rounded.ShowChart, Icons.Outlined.ShowChart))
+            add(
+                MainNavTab(
+                    SpendWiseRoutes.TRANSACTIONS,
+                    "Trades",
+                    Icons.AutoMirrored.Rounded.ReceiptLong,
+                    Icons.AutoMirrored.Outlined.ReceiptLong
+                )
+            )
+            if (mode.enableAnalytics) {
+                add(MainNavTab(SpendWiseRoutes.ANALYTICS, "Graphs", Icons.Rounded.Analytics, Icons.Outlined.Analytics))
+            }
+            add(MainNavTab(SpendWiseRoutes.SETTINGS, "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings))
+        }
+    }
+
+    return buildList {
+        add(MainNavTab(SpendWiseRoutes.HOME, "Home", Icons.Rounded.Home, Icons.Outlined.Home))
+        if (mode.hasLedgerFeatures) {
+            add(
+                MainNavTab(
+                    SpendWiseRoutes.TRANSACTIONS,
+                    "Transactions",
+                    Icons.AutoMirrored.Rounded.ReceiptLong,
+                    Icons.AutoMirrored.Outlined.ReceiptLong
+                )
+            )
+        }
+        if (mode.enableAnalytics) {
+            add(MainNavTab(SpendWiseRoutes.ANALYTICS, "Analytics", Icons.Rounded.Analytics, Icons.Outlined.Analytics))
+        }
+        if (mode.enableBudgets) {
+            add(
+                MainNavTab(
+                    SpendWiseRoutes.BUDGETS,
+                    "Budgets",
+                    Icons.Rounded.AccountBalanceWallet,
+                    Icons.Outlined.AccountBalanceWallet
+                )
+            )
+        }
+        add(MainNavTab(SpendWiseRoutes.SETTINGS, "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings))
+    }
+}
+
+private val allPrimaryTabRoutes = setOf(
+    SpendWiseRoutes.HOME,
+    SpendWiseRoutes.TRANSACTIONS,
+    SpendWiseRoutes.ANALYTICS,
+    SpendWiseRoutes.BUDGETS,
+    SpendWiseRoutes.SETTINGS
 )
 
 private data class ActiveToast(
@@ -152,15 +210,22 @@ fun SpendWiseRootApp(
 ) {
     val navController = rememberNavController()
     var activeToast by remember { mutableStateOf<ActiveToast?>(null) }
+    var showModeSwitcher by remember { mutableStateOf(false) }
 
+    val modes by viewModel.modes.collectAsStateWithLifecycle()
+    val activeMode by viewModel.activeMode.collectAsStateWithLifecycle()
+    val activeModeSettings by viewModel.activeModeSettings.collectAsStateWithLifecycle()
+
+    val visibleTabs = remember(activeMode) { buildTabsForMode(activeMode) }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val isMainTab = mainTabs.any { it.route == currentRoute }
+    val isMainTab = visibleTabs.any { it.route == currentRoute }
 
     val homeState by viewModel.homeState.collectAsStateWithLifecycle()
     val transactionsState by viewModel.transactionsState.collectAsStateWithLifecycle()
     val analyticsState by viewModel.analyticsState.collectAsStateWithLifecycle()
     val budgetsState by viewModel.budgetsState.collectAsStateWithLifecycle()
+    val stockState by viewModel.stockState.collectAsStateWithLifecycle()
     val budgets by viewModel.budgets.collectAsStateWithLifecycle()
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -193,7 +258,8 @@ fun SpendWiseRootApp(
     }
 
     fun navigateToMainTab(route: String) {
-        navController.navigate(route) {
+        val target = if (visibleTabs.any { it.route == route }) route else SpendWiseRoutes.HOME
+        navController.navigate(target) {
             popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
             }
@@ -202,16 +268,35 @@ fun SpendWiseRootApp(
         }
     }
 
-    LaunchedEffect(pendingDestination) {
+    // Redirect cleanly to HOME if the user switches to a mode that disables the currently open tab
+    LaunchedEffect(activeMode.id, visibleTabs, currentRoute) {
+        if (currentRoute != null && currentRoute in allPrimaryTabRoutes && visibleTabs.none { it.route == currentRoute }) {
+            navController.navigate(SpendWiseRoutes.HOME) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    inclusive = false
+                }
+                launchSingleTop = true
+            }
+        }
+    }
+
+    LaunchedEffect(pendingDestination, activeMode.id) {
         when (pendingDestination) {
             SpendWiseRoutes.ADD_TRANSACTION -> {
-                navController.navigate(SpendWiseRoutes.ADD_TRANSACTION) {
-                    launchSingleTop = true
-                }
+                val target = if (activeMode.isStockFocused) SpendWiseRoutes.STOCK_ADD else SpendWiseRoutes.ADD_TRANSACTION
+                navController.navigate(target) { launchSingleTop = true }
                 onConsumePendingDestination()
             }
             SpendWiseRoutes.BUDGETS -> {
-                navigateToMainTab(SpendWiseRoutes.BUDGETS)
+                if (activeMode.enableBudgets && !activeMode.isStockFocused) {
+                    navigateToMainTab(SpendWiseRoutes.BUDGETS)
+                } else {
+                    navigateToMainTab(SpendWiseRoutes.HOME)
+                }
+                onConsumePendingDestination()
+            }
+            SpendWiseRoutes.HOME -> {
+                navigateToMainTab(SpendWiseRoutes.HOME)
                 onConsumePendingDestination()
             }
             null -> Unit
@@ -222,8 +307,6 @@ fun SpendWiseRootApp(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
 
-        // Zero outer contentWindowInsets so screens draw true edge-to-edge behind transparent
-        // status and navigation bars, while avoiding any keyboard blank-gap regression.
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
@@ -234,7 +317,7 @@ fun SpendWiseRootApp(
                             containerColor = MaterialTheme.colorScheme.surface,
                             tonalElevation = 0.dp
                         ) {
-                            mainTabs.forEach { tab ->
+                            visibleTabs.forEach { tab ->
                                 val selected = currentRoute == tab.route
                                 NavigationBarItem(
                                     selected = selected,
@@ -269,9 +352,16 @@ fun SpendWiseRootApp(
                 }
             },
             floatingActionButton = {
-                if (isMainTab) {
+                if (isMainTab && currentRoute != SpendWiseRoutes.SETTINGS) {
+                    val isStockFab = activeMode.isStockFocused || (!activeMode.hasLedgerFeatures && activeMode.enableInvestments)
                     FloatingActionButton(
-                        onClick = { navController.navigate(SpendWiseRoutes.ADD_TRANSACTION) },
+                        onClick = {
+                            if (isStockFab) {
+                                navController.navigate(SpendWiseRoutes.STOCK_ADD)
+                            } else {
+                                navController.navigate(SpendWiseRoutes.ADD_TRANSACTION)
+                            }
+                        },
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                         shape = RoundedCornerShape(18.dp),
@@ -281,7 +371,7 @@ fun SpendWiseRootApp(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
-                            contentDescription = "Add transaction"
+                            contentDescription = if (isStockFab) "Log stock investment" else "Add transaction"
                         )
                     }
                 }
@@ -297,7 +387,7 @@ fun SpendWiseRootApp(
             Row(modifier = Modifier.fillMaxSize()) {
                 if (isMainTab && useNavigationRail) {
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
-                        mainTabs.forEach { tab ->
+                        visibleTabs.forEach { tab ->
                             val selected = currentRoute == tab.route
                             NavigationRailItem(
                                 selected = selected,
@@ -328,65 +418,89 @@ fun SpendWiseRootApp(
                         exitTransition = { fadeOut(animationSpec = tween(140)) }
                     ) {
                         composable(SpendWiseRoutes.HOME) {
-                            HomeScreen(
-                                state = homeState,
-                                onPeriodTypeChange = viewModel::setHomePeriodType,
-                                onCustomDateRangeSelected = viewModel::setHomeCustomDateRange,
-                                onShiftPeriod = viewModel::shiftHomePeriod,
-                                onResetPeriod = viewModel::resetHomeToToday,
-                                onToggleHideBalances = viewModel::setHideBalances,
-                                onAddTransactionClick = { navController.navigate(SpendWiseRoutes.ADD_TRANSACTION) },
-                                onTransactionClick = { id -> navController.navigate(SpendWiseRoutes.transactionDetail(id)) },
-                                onSeeAllTransactions = { navigateToMainTab(SpendWiseRoutes.TRANSACTIONS) },
-                                onSeeRangeInTransactions = { startMillis, endExclusiveMillis ->
-                                    viewModel.applyDateRangeFilter(startMillis, endExclusiveMillis)
-                                    navigateToMainTab(SpendWiseRoutes.TRANSACTIONS)
-                                },
-                                onOpenBudgets = { navigateToMainTab(SpendWiseRoutes.BUDGETS) },
-                                onCategoryDrilldown = { catId, start, end ->
-                                    viewModel.applyCategoryDrilldownFilter(catId, start, end)
-                                    navigateToMainTab(SpendWiseRoutes.TRANSACTIONS)
-                                },
-                                bottomContentPadding = tabBottomContentPadding
-                            )
+                            if (activeMode.isStockFocused) {
+                                StockPortfolioHomeScreen(
+                                    state = stockState,
+                                    onOpenModeSwitcher = { showModeSwitcher = true },
+                                    onToggleHideBalances = viewModel::setHideBalances,
+                                    onAddStockClick = { navController.navigate(SpendWiseRoutes.STOCK_ADD) },
+                                    onEditEntryClick = { id -> navController.navigate(SpendWiseRoutes.editStockEntry(id)) },
+                                    onUpdateCurrentPrice = viewModel::updateStockCurrentPrice,
+                                    onSeeAllTrades = { navigateToMainTab(SpendWiseRoutes.TRANSACTIONS) },
+                                    bottomContentPadding = tabBottomContentPadding
+                                )
+                            } else {
+                                HomeScreen(
+                                    state = homeState,
+                                    onOpenModeSwitcher = { showModeSwitcher = true },
+                                    onToggleHideBalances = viewModel::setHideBalances,
+                                    onAddTransactionClick = { navController.navigate(SpendWiseRoutes.ADD_TRANSACTION) },
+                                    onAddStockClick = { navController.navigate(SpendWiseRoutes.STOCK_ADD) },
+                                    onTransactionClick = { id -> navController.navigate(SpendWiseRoutes.transactionDetail(id)) },
+                                    onSeeAllTransactions = { navigateToMainTab(SpendWiseRoutes.TRANSACTIONS) },
+                                    onOpenBudgets = { navigateToMainTab(SpendWiseRoutes.BUDGETS) },
+                                    onCategoryDrilldown = { catId, start, end ->
+                                        viewModel.applyCategoryDrilldownFilter(catId, start, end)
+                                        navigateToMainTab(SpendWiseRoutes.TRANSACTIONS)
+                                    },
+                                    bottomContentPadding = tabBottomContentPadding
+                                )
+                            }
                         }
 
                         composable(SpendWiseRoutes.TRANSACTIONS) {
-                            TransactionsScreen(
-                                state = transactionsState,
-                                onSearchChange = viewModel::updateSearchQuery,
-                                onFilterChange = viewModel::updateFilter,
-                                onSortChange = viewModel::updateSortOption,
-                                onClearAllFilters = viewModel::clearAllFilters,
-                                onTransactionClick = { id -> navController.navigate(SpendWiseRoutes.transactionDetail(id)) },
-                                onSwipeDelete = viewModel::deleteTransactionWithUndo,
-                                onAddTransactionClick = { navController.navigate(SpendWiseRoutes.ADD_TRANSACTION) },
-                                onExportFilteredCsv = { viewModel.generateCsvForCurrentFiltered(includeSummaryRow = true) },
-                                onBuildFilteredPdfBill = { viewModel.buildPdfBillForCurrentFiltered() },
-                                onShowMessage = { msg -> viewModel.showMessage(msg) },
-                                bottomContentPadding = tabBottomContentPadding
-                            )
+                            if (activeMode.isStockFocused) {
+                                StockTradesLedgerScreen(
+                                    state = stockState,
+                                    onSearchChange = viewModel::setStockSearchQuery,
+                                    onActionFilterChange = viewModel::setStockActionFilter,
+                                    onAddStockClick = { navController.navigate(SpendWiseRoutes.STOCK_ADD) },
+                                    onEditEntryClick = { id -> navController.navigate(SpendWiseRoutes.editStockEntry(id)) },
+                                    bottomContentPadding = tabBottomContentPadding
+                                )
+                            } else {
+                                TransactionsScreen(
+                                    state = transactionsState,
+                                    onSearchChange = viewModel::updateSearchQuery,
+                                    onFilterChange = viewModel::updateFilter,
+                                    onSortChange = viewModel::updateSortOption,
+                                    onClearAllFilters = viewModel::clearAllFilters,
+                                    onTransactionClick = { id -> navController.navigate(SpendWiseRoutes.transactionDetail(id)) },
+                                    onSwipeDelete = viewModel::deleteTransactionWithUndo,
+                                    onAddTransactionClick = { navController.navigate(SpendWiseRoutes.ADD_TRANSACTION) },
+                                    onExportFilteredCsv = { viewModel.generateCsvForCurrentFiltered(includeSummaryRow = true) },
+                                    onBuildFilteredPdfBill = { viewModel.buildPdfBillForCurrentFiltered() },
+                                    onShowMessage = { msg -> viewModel.showMessage(msg) },
+                                    bottomContentPadding = tabBottomContentPadding
+                                )
+                            }
                         }
 
                         composable(SpendWiseRoutes.ANALYTICS) {
-                            AnalyticsScreen(
-                                state = analyticsState,
-                                onPeriodTypeChange = viewModel::setAnalyticsPeriodType,
-                                onCustomDateRangeSelected = viewModel::setAnalyticsCustomDateRange,
-                                onShiftPeriod = viewModel::shiftAnalyticsPeriod,
-                                onResetPeriod = viewModel::resetAnalyticsToToday,
-                                onPaymentMethodDrilldown = { method, start, end ->
-                                    viewModel.applyPaymentMethodDrilldownFilter(method, start, end)
-                                    navigateToMainTab(SpendWiseRoutes.TRANSACTIONS)
-                                },
-                                onTransactionClick = { id -> navController.navigate(SpendWiseRoutes.transactionDetail(id)) },
-                                onAddTransactionClick = { navController.navigate(SpendWiseRoutes.ADD_TRANSACTION) },
-                                onApplyMonthlyBudget = { year, month, limitPaise ->
-                                    viewModel.saveBudget(year, month, BudgetEntity.OVERALL_CATEGORY_ID, limitPaise)
-                                },
-                                onOpenBudgets = { navigateToMainTab(SpendWiseRoutes.BUDGETS) },
-                                bottomContentPadding = tabBottomContentPadding
-                            )
+                            if (activeMode.isStockFocused) {
+                                StockAnalyticsScreen(
+                                    state = stockState,
+                                    onPeriodFilterChange = viewModel::setStockPeriodFilter,
+                                    onAddStockClick = { navController.navigate(SpendWiseRoutes.STOCK_ADD) },
+                                    onEditEntryClick = { id -> navController.navigate(SpendWiseRoutes.editStockEntry(id)) },
+                                    bottomContentPadding = tabBottomContentPadding
+                                )
+                            } else {
+                                AnalyticsScreen(
+                                    state = analyticsState,
+                                    onPeriodTypeChange = viewModel::setAnalyticsPeriodType,
+                                    onCustomDateRangeSelected = viewModel::setAnalyticsCustomDateRange,
+                                    onShiftPeriod = viewModel::shiftAnalyticsPeriod,
+                                    onResetPeriod = viewModel::resetAnalyticsToToday,
+                                    onPaymentMethodDrilldown = { method, start, end ->
+                                        viewModel.applyPaymentMethodDrilldownFilter(method, start, end)
+                                        navigateToMainTab(SpendWiseRoutes.TRANSACTIONS)
+                                    },
+                                    onTransactionClick = { id -> navController.navigate(SpendWiseRoutes.transactionDetail(id)) },
+                                    onAddTransactionClick = { navController.navigate(SpendWiseRoutes.ADD_TRANSACTION) },
+                                    bottomContentPadding = tabBottomContentPadding
+                                )
+                            }
                         }
 
                         composable(SpendWiseRoutes.BUDGETS) {
@@ -404,7 +518,17 @@ fun SpendWiseRootApp(
                         composable(SpendWiseRoutes.SETTINGS) {
                             SettingsScreen(
                                 settings = settings,
+                                activeMode = activeMode,
+                                modeSettings = activeModeSettings,
+                                modesCount = modes.size,
                                 canUseBiometricLock = canUseBiometricLock,
+                                onOpenModeSwitcher = { showModeSwitcher = true },
+                                onCreateCustomMode = { navController.navigate(SpendWiseRoutes.CUSTOM_MODE_CREATE) },
+                                onEditActiveCustomMode = {
+                                    if (!activeMode.isDefault) {
+                                        navController.navigate(SpendWiseRoutes.editCustomMode(activeMode.id))
+                                    }
+                                },
                                 onThemeModeChange = viewModel::setThemeMode,
                                 onThemePaletteChange = viewModel::setThemePalette,
                                 onTextColorThemeChange = viewModel::setTextColorTheme,
@@ -421,6 +545,11 @@ fun SpendWiseRootApp(
                                 onHideBalancesToggle = viewModel::setHideBalances,
                                 onShowDecimalsToggle = viewModel::setShowDecimals,
                                 onConfirmBeforeDeleteToggle = viewModel::setConfirmBeforeDelete,
+                                onStockDefaultExchangeChange = viewModel::setStockDefaultExchange,
+                                onStockBrokerageChange = viewModel::setStockDefaultBrokeragePercent,
+                                onStockTargetReturnChange = viewModel::setStockTargetReturnPercent,
+                                onStockStopLossChange = viewModel::setStockStopLossWarningPercent,
+                                onStockShowUnrealizedChange = viewModel::setStockShowUnrealizedInTotals,
                                 onDailyReminderConfigChange = viewModel::setDailyReminderConfig,
                                 onResetSettings = viewModel::resetSettingsToDefaults,
                                 onOpenCategories = { navController.navigate(SpendWiseRoutes.CATEGORIES) },
@@ -441,6 +570,99 @@ fun SpendWiseRootApp(
                                 onShowMessage = { msg -> viewModel.showMessage(msg) },
                                 bottomContentPadding = tabBottomContentPadding
                             )
+                        }
+
+                        composable(SpendWiseRoutes.STOCK_ADD) {
+                            AddEditStockEntryScreen(
+                                existingEntry = null,
+                                activeModeId = activeMode.id,
+                                settings = settings,
+                                modeSettings = activeModeSettings,
+                                onSave = { entry ->
+                                    viewModel.saveStockEntry(entry) { navController.popBackStack() }
+                                },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(
+                            route = SpendWiseRoutes.STOCK_EDIT,
+                            arguments = listOf(navArgument("entryId") { type = NavType.LongType })
+                        ) { entry ->
+                            val entryId = entry.arguments?.getLong("entryId") ?: 0L
+                            var loaded by remember(entryId) { mutableStateOf<StockEntryEntity?>(null) }
+                            var isLoaded by remember(entryId) { mutableStateOf(false) }
+
+                            LaunchedEffect(entryId) {
+                                loaded = viewModel.getStockEntry(entryId)
+                                isLoaded = true
+                            }
+
+                            if (isLoaded) {
+                                AddEditStockEntryScreen(
+                                    existingEntry = loaded,
+                                    activeModeId = activeMode.id,
+                                    settings = settings,
+                                    modeSettings = activeModeSettings,
+                                    onSave = { stock ->
+                                        viewModel.saveStockEntry(stock) { navController.popBackStack() }
+                                    },
+                                    onDelete = { stock ->
+                                        viewModel.deleteStockEntry(stock) { navController.popBackStack() }
+                                    },
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+                        }
+
+                        composable(SpendWiseRoutes.CUSTOM_MODE_CREATE) {
+                            CustomModeBuilderScreen(
+                                existingMode = null,
+                                onCreateMode = { name, iconKey, colorArgb, exp, inc, bdg, ana, inv, pay, nospend, alerts, initPrefs ->
+                                    viewModel.createCustomMode(
+                                        name = name,
+                                        iconKey = iconKey,
+                                        colorArgb = colorArgb,
+                                        enableExpenses = exp,
+                                        enableIncome = inc,
+                                        enableBudgets = bdg,
+                                        enableAnalytics = ana,
+                                        enableInvestments = inv,
+                                        enablePaymentMethods = pay,
+                                        enableNoSpendPlanner = nospend,
+                                        enableLowMoneyAlerts = alerts,
+                                        initialSettings = initPrefs,
+                                        onCreated = {
+                                            navController.navigate(SpendWiseRoutes.HOME) {
+                                                popUpTo(navController.graph.findStartDestination().id) {
+                                                    inclusive = false
+                                                }
+                                                launchSingleTop = true
+                                            }
+                                        }
+                                    )
+                                },
+                                onUpdateMode = {},
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(
+                            route = SpendWiseRoutes.CUSTOM_MODE_EDIT,
+                            arguments = listOf(navArgument("modeId") { type = NavType.LongType })
+                        ) { entry ->
+                            val modeId = entry.arguments?.getLong("modeId") ?: 0L
+                            val targetMode = modes.firstOrNull { it.id == modeId }
+                            if (targetMode != null) {
+                                CustomModeBuilderScreen(
+                                    existingMode = targetMode,
+                                    onCreateMode = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                                    onUpdateMode = { updated ->
+                                        viewModel.updateCustomMode(updated) { navController.popBackStack() }
+                                    },
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
                         }
 
                         composable(SpendWiseRoutes.ADD_TRANSACTION) {
@@ -559,6 +781,18 @@ fun SpendWiseRootApp(
                     }
                 }
             }
+        }
+
+        if (showModeSwitcher) {
+            ModeSwitcherSheet(
+                modes = modes,
+                activeModeId = activeMode.id,
+                onSelectMode = { modeId -> viewModel.selectMode(modeId) },
+                onCreateCustomMode = { navController.navigate(SpendWiseRoutes.CUSTOM_MODE_CREATE) },
+                onEditCustomMode = { modeId -> navController.navigate(SpendWiseRoutes.editCustomMode(modeId)) },
+                onDeleteCustomMode = { mode -> viewModel.deleteCustomMode(mode) },
+                onDismiss = { showModeSwitcher = false }
+            )
         }
 
         // High-visibility floating Top Toast overlay — never obscured by the keyboard, FAB, or bottom bar

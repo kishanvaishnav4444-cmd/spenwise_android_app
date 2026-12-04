@@ -26,7 +26,6 @@ import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -34,7 +33,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -76,8 +74,6 @@ fun MonthlyBudgetPlannerCard(
     snapshot: AnalyticsSnapshot,
     forecast: BudgetForecast,
     trimZeroPaise: Boolean,
-    onApplyMonthlyBudget: (year: Int, month: Int, limitPaise: Long) -> Unit,
-    onOpenBudgets: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val semantic = SpendWiseThemeExtras.colors
@@ -649,63 +645,6 @@ fun MonthlyBudgetPlannerCard(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                    }
-                }
-            }
-
-            // Action buttons to directly apply calculated Monthly Budget
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = {
-                        if (estimate.monthlyBudgetNeededPaise > 0L) {
-                            onApplyMonthlyBudget(
-                                forecast.referenceMonth.year,
-                                forecast.referenceMonth.monthValue,
-                                estimate.monthlyBudgetNeededPaise
-                            )
-                        }
-                    },
-                    enabled = estimate.monthlyBudgetNeededPaise > 0L,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("planner_apply_exact_button")
-                ) {
-                    Text(
-                        text = if (estimate.monthlyBudgetNeededPaise > 0L) {
-                            "Set $shortMonth ${MoneyFormatter.formatInr(estimate.monthlyBudgetNeededPaise, trimZeroPaise = true)}"
-                        } else {
-                            "Set Monthly Budget"
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                if (estimate.recommendedBudgetPaise > 0L && estimate.recommendedBudgetPaise != estimate.monthlyBudgetNeededPaise) {
-                    OutlinedButton(
-                        onClick = {
-                            onApplyMonthlyBudget(
-                                forecast.referenceMonth.year,
-                                forecast.referenceMonth.monthValue,
-                                estimate.recommendedBudgetPaise
-                            )
-                        },
-                        modifier = Modifier.testTag("planner_apply_buffer_button")
-                    ) {
-                        Text(
-                            text = "Use +15%",
-                            maxLines = 1
-                        )
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = onOpenBudgets,
-                        modifier = Modifier.testTag("planner_open_budgets_button")
-                    ) {
-                        Text("Budgets")
                     }
                 }
             }

@@ -21,11 +21,9 @@
     <string name="error_category_required">Please choose a category</string>
     <string name="error_description_length">Description cannot exceed 200 characters</string>
     <string name="error_notes_length">Notes cannot exceed 1000 characters</string>
-    <string name="widget_label">Monthly Budget &amp; Quick Add</string>
-    <string name="widget_description">Shows this month\'s remaining budget with a quick shortcut to add a new transaction.</string>
+    <string name="widget_label">SpendWise Summary</string>
+    <string name="widget_description">Shows your active mode budget or investment summary in your chosen app theme.</string>
     <string name="widget_default_month">This Month</string>
-    <string name="widget_add_label">Add</string>
-    <string name="widget_add_transaction_cd">Add new transaction</string>
     <string name="widget_remaining_budget_label">Remaining Budget</string>
     <string name="widget_placeholder_amount">₹0.00</string>
     <string name="widget_tap_to_set_budget">Tap to set a monthly budget</string>
