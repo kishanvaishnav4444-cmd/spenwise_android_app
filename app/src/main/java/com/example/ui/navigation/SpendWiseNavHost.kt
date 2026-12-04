@@ -255,7 +255,7 @@ fun SpendWiseRootApp(
                                         )
                                     },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedIconColor = SpendWiseThemeExtras.colors.iconAccent,
                                         selectedTextColor = MaterialTheme.colorScheme.primary,
                                         indicatorColor = MaterialTheme.colorScheme.primaryContainer,
                                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -310,7 +310,7 @@ fun SpendWiseRootApp(
                                 },
                                 label = { Text(tab.label) },
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedIconColor = SpendWiseThemeExtras.colors.iconAccent,
                                     selectedTextColor = MaterialTheme.colorScheme.primary,
                                     indicatorColor = MaterialTheme.colorScheme.primaryContainer
                                 ),
@@ -375,10 +375,11 @@ fun SpendWiseRootApp(
                                 onCustomDateRangeSelected = viewModel::setAnalyticsCustomDateRange,
                                 onShiftPeriod = viewModel::shiftAnalyticsPeriod,
                                 onResetPeriod = viewModel::resetAnalyticsToToday,
-                                onCategoryDrilldown = { catId, start, end ->
-                                    viewModel.applyCategoryDrilldownFilter(catId, start, end)
+                                onPaymentMethodDrilldown = { method, start, end ->
+                                    viewModel.applyPaymentMethodDrilldownFilter(method, start, end)
                                     navigateToMainTab(SpendWiseRoutes.TRANSACTIONS)
                                 },
+                                onTransactionClick = { id -> navController.navigate(SpendWiseRoutes.transactionDetail(id)) },
                                 onAddTransactionClick = { navController.navigate(SpendWiseRoutes.ADD_TRANSACTION) },
                                 onApplyMonthlyBudget = { year, month, limitPaise ->
                                     viewModel.saveBudget(year, month, BudgetEntity.OVERALL_CATEGORY_ID, limitPaise)
@@ -407,6 +408,7 @@ fun SpendWiseRootApp(
                                 onThemeModeChange = viewModel::setThemeMode,
                                 onThemePaletteChange = viewModel::setThemePalette,
                                 onTextColorThemeChange = viewModel::setTextColorTheme,
+                                onIconColorThemeChange = viewModel::setIconColorTheme,
                                 onDateFormatChange = viewModel::setDateFormat,
                                 onFirstDayChange = viewModel::setFirstDayOfWeek,
                                 onBiometricToggle = viewModel::setBiometricLockEnabled,

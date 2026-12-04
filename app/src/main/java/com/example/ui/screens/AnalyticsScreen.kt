@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CompareArrows
@@ -28,15 +31,23 @@ import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,14 +59,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.domain.analytics.AnalyticsCalculator
+import com.example.domain.analytics.PaymentMethodSpendSummary
+import com.example.domain.model.PaymentMethod
 import com.example.domain.model.PeriodType
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
-import com.example.ui.components.CategoryDonutChart
 import com.example.ui.components.CustomDateRangeDialog
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.IncomeExpenseLineChart
@@ -64,12 +77,14 @@ import com.example.ui.components.PaymentMethodBreakdownCard
 import com.example.ui.components.PeriodSwitcherBar
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SpendingBarChart
+import com.example.ui.components.TransactionRowItem
 import com.example.ui.theme.SpendWiseTextStyles
 import com.example.ui.theme.SpendWiseThemeExtras
 import com.example.ui.viewmodel.AnalyticsUiState
 import java.time.LocalDate
 import kotlin.math.abs
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AnalyticsScreen(
     state: AnalyticsUiState,
@@ -77,7 +92,8 @@ fun AnalyticsScreen(
     onCustomDateRangeSelected: (LocalDate, LocalDate) -> Unit,
     onShiftPeriod: (Long) -> Unit,
     onResetPeriod: () -> Unit,
-    onCategoryDrilldown: (Long, Long, Long) -> Unit,
+    onPaymentMethodDrilldown: (PaymentMethod, Long, Long) -> Unit,
+    onTransactionClick: (Long) -> Unit,
     onAddTransactionClick: () -> Unit,
     onApplyMonthlyBudget: (year: Int, month: Int, limitPaise: Long) -> Unit,
     onOpenBudgets: () -> Unit,
@@ -88,6 +104,7 @@ fun AnalyticsScreen(
     val semantic = SpendWiseThemeExtras.colors
     val trimZeroPaise = !state.settings.showDecimals
     var showCustomRangeDialog by remember { mutableStateOf(false) }
+    var selectedPaymentSummary by remember { mutableStateOf<PaymentMethodSpendSummary?>(null) }
 
     val layoutDirection = LocalLayoutDirection.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -106,6 +123,12 @@ fun AnalyticsScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item(key = "header") {
+            val subtitle = when (state.periodType) {
+                PeriodType.WEEK -> "Weekly spending insights, pace, and budget planner"
+                PeriodType.MONTH -> "Monthly spending insights, no-spend plan, and trends"
+                PeriodType.YEAR -> "Yearly spending insights, annual totals, and budget forecast"
+                PeriodType.CUSTOM -> "Custom date range insights, trends, and budget planner"
+            }
             Column {
                 Text(
                     text = "Analytics",
@@ -113,7 +136,7 @@ fun AnalyticsScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Spending insights, trends, and monthly budget planner",
+                    text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -135,7 +158,8 @@ fun AnalyticsScreen(
         val hasDataForPeriod = snapshot != null && (
             snapshot.totals.incomePaise > 0L ||
                 snapshot.totals.expensePaise > 0L ||
-                snapshot.periodMonthlyBudgetPaise != null
+                snapshot.periodMonthlyBudgetPaise != null ||
+                snapshot.periodAnnualBudgetPaise != null
             )
 
         if (snapshot == null || !hasDataForPeriod) {
@@ -148,10 +172,12 @@ fun AnalyticsScreen(
                 )
             }
 
-            // Still show the interactive Monthly Budget Planner even when a period has no transactions yet
+            // Still show the interactive Budget Planner even when a period has no transactions yet
             snapshot?.budgetForecast?.let { forecast ->
                 item(key = "budget_planner_empty") {
                     MonthlyBudgetPlannerCard(
+                        periodType = state.periodType,
+                        snapshot = snapshot,
                         forecast = forecast,
                         trimZeroPaise = trimZeroPaise,
                         onApplyMonthlyBudget = onApplyMonthlyBudget,
@@ -160,19 +186,44 @@ fun AnalyticsScreen(
                 }
             }
         } else {
-            // Exact period totals strip (unified Monthly Budget aware in Month view)
+            // Exact period totals strip (Month & Year budget-aware)
             item(key = "totals_strip") {
                 val monthlyBudget = snapshot.periodMonthlyBudgetPaise
-                val showBudgetStrip = state.periodType == PeriodType.MONTH && monthlyBudget != null
+                val annualBudget = snapshot.periodAnnualBudgetPaise
+                val showMonthBudgetStrip = state.periodType == PeriodType.MONTH && monthlyBudget != null
+                val showYearBudgetStrip = state.periodType == PeriodType.YEAR && annualBudget != null
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (showBudgetStrip) {
+                    if (showMonthBudgetStrip) {
                         val effectiveBudget = monthlyBudget!! + snapshot.totals.incomePaise
                         val budgetLeft = effectiveBudget - snapshot.totals.expensePaise
                         val fundsLabel = if (snapshot.totals.incomePaise > 0L) "Budget + Inc" else "Month Budget"
+
+                        CompactTotalTile(
+                            label = fundsLabel,
+                            amount = formatTileInr(effectiveBudget, trimZeroPaise),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactTotalTile(
+                            label = "Total Spent",
+                            amount = formatTileInr(snapshot.totals.expensePaise, trimZeroPaise),
+                            color = semantic.expense,
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactTotalTile(
+                            label = if (budgetLeft >= 0L) "Budget Left" else "Over Budget",
+                            amount = formatTileInr(abs(budgetLeft), trimZeroPaise),
+                            color = if (budgetLeft >= 0L) semantic.income else semantic.expense,
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else if (showYearBudgetStrip) {
+                        val effectiveBudget = annualBudget!! + snapshot.totals.incomePaise
+                        val budgetLeft = effectiveBudget - snapshot.totals.expensePaise
+                        val fundsLabel = if (snapshot.totals.incomePaise > 0L) "Yr Budget+Inc" else "Year Budget"
 
                         CompactTotalTile(
                             label = fundsLabel,
@@ -215,10 +266,12 @@ fun AnalyticsScreen(
                 }
             }
 
-            // Monthly Budget Planner & Daily Usage Estimator
+            // Period-Adaptive Budget Planner & No-Spend Days Calculator
             snapshot.budgetForecast?.let { forecast ->
                 item(key = "budget_planner") {
                     MonthlyBudgetPlannerCard(
+                        periodType = state.periodType,
+                        snapshot = snapshot,
                         forecast = forecast,
                         trimZeroPaise = trimZeroPaise,
                         onApplyMonthlyBudget = onApplyMonthlyBudget,
@@ -227,43 +280,14 @@ fun AnalyticsScreen(
                 }
             }
 
-            // Donut Chart — Spending by Category
-            item(key = "donut_card") {
-                AnalyticsChartCard(
-                    title = "Spending by Category",
-                    subtitle = "Tap any slice or row to view matching expenses"
-                ) {
-                    if (snapshot.categoryBreakdown.isEmpty()) {
-                        Text(
-                            text = "No expenses recorded in this period.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        CategoryDonutChart(
-                            categories = snapshot.categoryBreakdown,
-                            totalExpensePaise = snapshot.totals.expensePaise,
-                            trimZeroPaise = trimZeroPaise,
-                            onCategoryClick = { catId ->
-                                onCategoryDrilldown(
-                                    catId,
-                                    snapshot.periodRange.startMillis,
-                                    snapshot.periodRange.endExclusiveMillis
-                                )
-                            }
-                        )
-                    }
-                }
-            }
-
             // Bar Chart — Daily or Monthly Spending
             item(key = "bar_card") {
                 val barTitle = when (state.periodType) {
                     PeriodType.WEEK -> "Daily Spending (Week)"
-                    PeriodType.MONTH -> "Daily Spending (Month)"
-                    PeriodType.YEAR -> "Monthly Spending (Year)"
+                    PeriodType.MONTH -> "Daily Spending (Month · ${snapshot.totalPeriodDays}d)"
+                    PeriodType.YEAR -> "Monthly Spending (${snapshot.periodRange.label})"
                     PeriodType.CUSTOM -> if (snapshot.totalPeriodDays <= 35) {
-                        "Daily Spending (Custom Range)"
+                        "Daily Spending (${snapshot.totalPeriodDays}d Range)"
                     } else {
                         "Monthly Spending (Custom Range)"
                     }
@@ -292,12 +316,22 @@ fun AnalyticsScreen(
                 }
             }
 
-            // Period Insights Grid (4 accurate 2-column rows)
+            // Period-Adaptive Insights Grid (4 tailored 2-column rows)
             item(key = "insights_header") {
-                SectionHeader(title = "Period Insights")
+                val insightsTitle = when (state.periodType) {
+                    PeriodType.WEEK -> "Weekly Insights"
+                    PeriodType.MONTH -> "Monthly Insights"
+                    PeriodType.YEAR -> "Yearly Insights (${snapshot.periodRange.label})"
+                    PeriodType.CUSTOM -> "Custom Range Insights"
+                }
+                SectionHeader(title = insightsTitle)
             }
 
-            // Row 1: Top Category & Highest Spend Day
+            val refMonth = snapshot.budgetForecast?.referenceMonth
+            val refDays = snapshot.budgetForecast?.daysInMonth ?: snapshot.totalPeriodDays
+            val refMonthShort = refMonth?.let { DateUtils.formatShortMonth(it.monthValue) } ?: "Month"
+
+            // Row 1
             item(key = "insights_row_1") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -312,103 +346,236 @@ fun AnalyticsScreen(
                         } ?: "No expenses",
                         modifier = Modifier.weight(1f)
                     )
-                    InsightMetricCard(
-                        icon = Icons.AutoMirrored.Rounded.EventNote,
-                        title = "Highest Spend Day",
-                        value = snapshot.highestDay?.let {
-                            MoneyFormatter.formatInr(it.totalPaise, trimZeroPaise = trimZeroPaise)
-                        } ?: "—",
-                        detail = snapshot.highestDay?.let {
-                            DateUtils.formatLocalDate(it.date, state.settings.dateFormat)
-                        } ?: "No expenses",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            // Row 2: Daily Average (calendar elapsed days) & Avg Per Spend Day (active spend days)
-            item(key = "insights_row_2") {
-                val dailyAvgDetail = if (snapshot.isPeriodCompleted) {
-                    "Across ${snapshot.totalPeriodDays} day${if (snapshot.totalPeriodDays == 1) "" else "s"}"
-                } else {
-                    "Across ${snapshot.elapsedDays} elapsed day${if (snapshot.elapsedDays == 1) "" else "s"}"
-                }
-                val activeDayDetail = if (snapshot.activeSpendingDays > 0) {
-                    "Across ${snapshot.activeSpendingDays} active spend day${if (snapshot.activeSpendingDays == 1) "" else "s"}"
-                } else {
-                    "No spending days yet"
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    InsightMetricCard(
-                        icon = Icons.Rounded.Speed,
-                        title = "Daily Average",
-                        value = MoneyFormatter.formatInr(snapshot.averageDailySpendPaise, trimZeroPaise = trimZeroPaise),
-                        detail = dailyAvgDetail,
-                        modifier = Modifier.weight(1f)
-                    )
-                    InsightMetricCard(
-                        icon = Icons.Rounded.Today,
-                        title = "Avg Per Spend Day",
-                        value = if (snapshot.activeSpendingDays > 0) {
-                            MoneyFormatter.formatInr(snapshot.activeDayAverageSpendPaise, trimZeroPaise = trimZeroPaise)
-                        } else {
-                            "—"
-                        },
-                        detail = activeDayDetail,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            // Row 3: Monthly Spend / Projection & Avg Per Expense
-            item(key = "insights_row_3") {
-                val refDays = snapshot.budgetForecast?.daysInMonth ?: snapshot.totalPeriodDays
-                val (monthlyTitle, monthlyDetail) = when (state.periodType) {
-                    PeriodType.YEAR -> "Avg Monthly Spend" to
-                        "Across ${snapshot.elapsedMonthsInYear} month${if (snapshot.elapsedMonthsInYear == 1) "" else "s"}"
-                    PeriodType.MONTH -> if (snapshot.isPeriodCompleted) {
-                        "Month Total Spend" to "Full ${snapshot.totalPeriodDays}-day month"
+                    if (state.periodType == PeriodType.YEAR) {
+                        InsightMetricCard(
+                            icon = Icons.Rounded.CalendarMonth,
+                            title = "Highest Spend Month",
+                            value = snapshot.highestMonth?.let {
+                                MoneyFormatter.formatInr(it.totalPaise, trimZeroPaise = trimZeroPaise)
+                            } ?: "—",
+                            detail = snapshot.highestMonth?.let {
+                                DateUtils.formatMonthYear(it.yearMonth)
+                            } ?: "No expenses",
+                            modifier = Modifier.weight(1f)
+                        )
                     } else {
-                        "Projected Month" to "At current pace ($refDays days)"
+                        InsightMetricCard(
+                            icon = Icons.AutoMirrored.Rounded.EventNote,
+                            title = "Highest Spend Day",
+                            value = snapshot.highestDay?.let {
+                                MoneyFormatter.formatInr(it.totalPaise, trimZeroPaise = trimZeroPaise)
+                            } ?: "—",
+                            detail = snapshot.highestDay?.let {
+                                DateUtils.formatLocalDate(it.date, state.settings.dateFormat)
+                            } ?: "No expenses",
+                            modifier = Modifier.weight(1f)
+                        )
                     }
-                    PeriodType.WEEK, PeriodType.CUSTOM -> "Est. Monthly Need" to
-                        "At daily pace ($refDays-day month)"
                 }
+            }
 
+            // Row 2
+            item(key = "insights_row_2") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    InsightMetricCard(
-                        icon = Icons.Rounded.CalendarMonth,
-                        title = monthlyTitle,
-                        value = MoneyFormatter.formatInr(snapshot.averageMonthlySpendPaise, trimZeroPaise = trimZeroPaise),
-                        detail = monthlyDetail,
-                        modifier = Modifier.weight(1f)
-                    )
-                    InsightMetricCard(
-                        icon = Icons.Rounded.ReceiptLong,
-                        title = "Avg Per Expense",
-                        value = if (snapshot.expenseTransactionCount > 0) {
-                            MoneyFormatter.formatInr(snapshot.averageTransactionPaise, trimZeroPaise = trimZeroPaise)
-                        } else {
-                            "—"
-                        },
-                        detail = if (snapshot.expenseTransactionCount > 0) {
-                            "Across ${snapshot.expenseTransactionCount} expense${if (snapshot.expenseTransactionCount == 1) "" else "s"}"
-                        } else {
-                            "No expenses recorded"
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
+                    when (state.periodType) {
+                        PeriodType.WEEK -> {
+                            InsightMetricCard(
+                                icon = Icons.Rounded.Speed,
+                                title = "Daily Average",
+                                value = MoneyFormatter.formatInr(snapshot.averageDailySpendPaise, trimZeroPaise = trimZeroPaise),
+                                detail = "Across ${snapshot.elapsedDays}/${snapshot.totalPeriodDays} days",
+                                modifier = Modifier.weight(1f)
+                            )
+                            InsightMetricCard(
+                                icon = Icons.Rounded.TrendingUp,
+                                title = if (snapshot.isPeriodCompleted) "Week Total" else "Projected Week",
+                                value = MoneyFormatter.formatInr(snapshot.projectedWeekSpendPaise, trimZeroPaise = trimZeroPaise),
+                                detail = if (snapshot.isPeriodCompleted) "Full 7-day week" else "At current 7-day pace",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        PeriodType.YEAR -> {
+                            InsightMetricCard(
+                                icon = Icons.Rounded.CalendarMonth,
+                                title = "Avg Active Month",
+                                value = if (snapshot.activeMonthsInYear > 0) {
+                                    MoneyFormatter.formatInr(snapshot.activeMonthAverageSpendPaise, trimZeroPaise = trimZeroPaise)
+                                } else {
+                                    "—"
+                                },
+                                detail = if (snapshot.activeMonthsInYear > 0) {
+                                    "Across ${snapshot.activeMonthsInYear} active mo${if (snapshot.activeMonthsInYear == 1) "" else "s"}"
+                                } else {
+                                    "No spending months yet"
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            InsightMetricCard(
+                                icon = Icons.Rounded.TrendingUp,
+                                title = if (snapshot.isPeriodCompleted) "Year Total" else "Projected Year",
+                                value = formatTileInr(snapshot.projectedYearSpendPaise, trimZeroPaise),
+                                detail = "${snapshot.daysInReferenceYear}-day year",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        PeriodType.MONTH, PeriodType.CUSTOM -> {
+                            val dailyAvgDetail = if (snapshot.isPeriodCompleted) {
+                                "Across ${snapshot.totalPeriodDays} day${if (snapshot.totalPeriodDays == 1) "" else "s"}"
+                            } else {
+                                "Across ${snapshot.elapsedDays}/${snapshot.totalPeriodDays} days"
+                            }
+                            val activeDayDetail = if (snapshot.activeSpendingDays > 0) {
+                                "Across ${snapshot.activeSpendingDays} active day${if (snapshot.activeSpendingDays == 1) "" else "s"}"
+                            } else {
+                                "No spending days yet"
+                            }
+                            InsightMetricCard(
+                                icon = Icons.Rounded.Speed,
+                                title = "Daily Average",
+                                value = MoneyFormatter.formatInr(snapshot.averageDailySpendPaise, trimZeroPaise = trimZeroPaise),
+                                detail = dailyAvgDetail,
+                                modifier = Modifier.weight(1f)
+                            )
+                            InsightMetricCard(
+                                icon = Icons.Rounded.Today,
+                                title = "Avg Per Spend Day",
+                                value = if (snapshot.activeSpendingDays > 0) {
+                                    MoneyFormatter.formatInr(snapshot.activeDayAverageSpendPaise, trimZeroPaise = trimZeroPaise)
+                                } else {
+                                    "—"
+                                },
+                                detail = activeDayDetail,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
             }
 
-            // Row 4: Period-over-Period Comparison & Budget Used / Savings Rate
+            // Row 3
+            item(key = "insights_row_3") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    when (state.periodType) {
+                        PeriodType.WEEK -> {
+                            InsightMetricCard(
+                                icon = Icons.Rounded.Today,
+                                title = "Avg Per Spend Day",
+                                value = if (snapshot.activeSpendingDays > 0) {
+                                    MoneyFormatter.formatInr(snapshot.activeDayAverageSpendPaise, trimZeroPaise = trimZeroPaise)
+                                } else {
+                                    "—"
+                                },
+                                detail = if (snapshot.activeSpendingDays > 0) {
+                                    "Across ${snapshot.activeSpendingDays} active day${if (snapshot.activeSpendingDays == 1) "" else "s"}"
+                                } else {
+                                    "No spending days yet"
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            InsightMetricCard(
+                                icon = Icons.Rounded.ReceiptLong,
+                                title = "Avg Per Expense",
+                                value = if (snapshot.expenseTransactionCount > 0) {
+                                    MoneyFormatter.formatInr(snapshot.averageTransactionPaise, trimZeroPaise = trimZeroPaise)
+                                } else {
+                                    "—"
+                                },
+                                detail = if (snapshot.expenseTransactionCount > 0) {
+                                    "Across ${snapshot.expenseTransactionCount} expense${if (snapshot.expenseTransactionCount == 1) "" else "s"}"
+                                } else {
+                                    "No expenses recorded"
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        PeriodType.YEAR -> {
+                            InsightMetricCard(
+                                icon = Icons.Rounded.Speed,
+                                title = "Calendar Mo Avg",
+                                value = MoneyFormatter.formatInr(snapshot.averageMonthlySpendPaise, trimZeroPaise = trimZeroPaise),
+                                detail = "Across ${snapshot.elapsedMonthsInYear} elapsed mo${if (snapshot.elapsedMonthsInYear == 1) "" else "s"}",
+                                modifier = Modifier.weight(1f)
+                            )
+                            InsightMetricCard(
+                                icon = Icons.Rounded.ReceiptLong,
+                                title = "Avg Per Expense",
+                                value = if (snapshot.expenseTransactionCount > 0) {
+                                    MoneyFormatter.formatInr(snapshot.averageTransactionPaise, trimZeroPaise = trimZeroPaise)
+                                } else {
+                                    "—"
+                                },
+                                detail = if (snapshot.expenseTransactionCount > 0) {
+                                    "Across ${snapshot.expenseTransactionCount} expense${if (snapshot.expenseTransactionCount == 1) "" else "s"}"
+                                } else {
+                                    "No expenses recorded"
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        PeriodType.MONTH -> {
+                            val (monthlyTitle, monthlyDetail) = if (snapshot.isPeriodCompleted) {
+                                "Month Total Spend" to "Full ${snapshot.totalPeriodDays}-day month"
+                            } else {
+                                "Projected Month" to "At pace (${snapshot.totalPeriodDays}-day $refMonthShort)"
+                            }
+                            InsightMetricCard(
+                                icon = Icons.Rounded.CalendarMonth,
+                                title = monthlyTitle,
+                                value = MoneyFormatter.formatInr(snapshot.averageMonthlySpendPaise, trimZeroPaise = trimZeroPaise),
+                                detail = monthlyDetail,
+                                modifier = Modifier.weight(1f)
+                            )
+                            InsightMetricCard(
+                                icon = Icons.Rounded.ReceiptLong,
+                                title = "Avg Per Expense",
+                                value = if (snapshot.expenseTransactionCount > 0) {
+                                    MoneyFormatter.formatInr(snapshot.averageTransactionPaise, trimZeroPaise = trimZeroPaise)
+                                } else {
+                                    "—"
+                                },
+                                detail = if (snapshot.expenseTransactionCount > 0) {
+                                    "Across ${snapshot.expenseTransactionCount} expense${if (snapshot.expenseTransactionCount == 1) "" else "s"}"
+                                } else {
+                                    "No expenses recorded"
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        PeriodType.CUSTOM -> {
+                            InsightMetricCard(
+                                icon = Icons.Rounded.CalendarMonth,
+                                title = "Est. Month Pace",
+                                value = MoneyFormatter.formatInr(snapshot.averageMonthlySpendPaise, trimZeroPaise = trimZeroPaise),
+                                detail = "For $refDays-day $refMonthShort",
+                                modifier = Modifier.weight(1f)
+                            )
+                            InsightMetricCard(
+                                icon = Icons.Rounded.ReceiptLong,
+                                title = "Avg Per Expense",
+                                value = if (snapshot.expenseTransactionCount > 0) {
+                                    MoneyFormatter.formatInr(snapshot.averageTransactionPaise, trimZeroPaise = trimZeroPaise)
+                                } else {
+                                    "—"
+                                },
+                                detail = if (snapshot.expenseTransactionCount > 0) {
+                                    "Across ${snapshot.expenseTransactionCount} expense${if (snapshot.expenseTransactionCount == 1) "" else "s"}"
+                                } else {
+                                    "No expenses recorded"
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Row 4: Period-over-Period Comparison & Period-specific final card
             item(key = "insights_row_4") {
                 val comp = snapshot.comparison
                 val comparisonTitle = when (state.periodType) {
@@ -435,7 +602,7 @@ fun AnalyticsScreen(
                 }
 
                 val monthlyBudget = snapshot.periodMonthlyBudgetPaise
-                val showBudgetUsage = state.periodType == PeriodType.MONTH && monthlyBudget != null
+                val annualBudget = snapshot.periodAnnualBudgetPaise
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -454,57 +621,92 @@ fun AnalyticsScreen(
                         modifier = Modifier.weight(1f)
                     )
 
-                    if (showBudgetUsage) {
-                        val effectiveBudget = (monthlyBudget!! + snapshot.totals.incomePaise).coerceAtLeast(1L)
-                        val usedPct = (snapshot.totals.expensePaise.toDouble() / effectiveBudget.toDouble()) * 100.0
-                        val remaining = (monthlyBudget + snapshot.totals.incomePaise) - snapshot.totals.expensePaise
-                        InsightMetricCard(
-                            icon = Icons.Rounded.AccountBalanceWallet,
-                            title = "Budget Used",
-                            value = AnalyticsCalculator.roundPercentOneDecimal(usedPct),
-                            detail = if (remaining >= 0L) {
-                                "${MoneyFormatter.formatInr(remaining, trimZeroPaise = true)} left"
-                            } else {
-                                "Over by ${MoneyFormatter.formatInr(abs(remaining), trimZeroPaise = true)}"
-                            },
-                            valueColor = when {
-                                usedPct > 100.0 -> semantic.expense
-                                usedPct >= 80.0 -> semantic.warning
-                                else -> semantic.income
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    } else {
-                        val savingsPctStr = snapshot.totals.savingsPercentage?.let {
-                            AnalyticsCalculator.roundPercentOneDecimal(it)
-                        } ?: "—"
-                        val savingsDetail = if (snapshot.totals.incomePaise > 0L) {
-                            "Net ${MoneyFormatter.formatInr(snapshot.totals.savingsPaise, trimZeroPaise = true)}"
-                        } else {
-                            "Add income to track rate"
+                    when {
+                        state.periodType == PeriodType.WEEK -> {
+                            InsightMetricCard(
+                                icon = Icons.Rounded.CalendarMonth,
+                                title = "Est. Month Pace",
+                                value = MoneyFormatter.formatInr(snapshot.averageMonthlySpendPaise, trimZeroPaise = trimZeroPaise),
+                                detail = "For $refDays-day $refMonthShort",
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                        InsightMetricCard(
-                            icon = Icons.Rounded.Savings,
-                            title = "Savings Rate",
-                            value = savingsPctStr,
-                            detail = savingsDetail,
-                            valueColor = when {
-                                (snapshot.totals.savingsPercentage ?: 0.0) > 0.0 -> semantic.income
-                                (snapshot.totals.savingsPercentage ?: 0.0) < 0.0 -> semantic.expense
-                                else -> MaterialTheme.colorScheme.onSurface
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
+                        state.periodType == PeriodType.MONTH && monthlyBudget != null -> {
+                            val effectiveBudget = (monthlyBudget + snapshot.totals.incomePaise).coerceAtLeast(1L)
+                            val usedPct = (snapshot.totals.expensePaise.toDouble() / effectiveBudget.toDouble()) * 100.0
+                            val remaining = (monthlyBudget + snapshot.totals.incomePaise) - snapshot.totals.expensePaise
+                            InsightMetricCard(
+                                icon = Icons.Rounded.AccountBalanceWallet,
+                                title = "Budget Used",
+                                value = AnalyticsCalculator.roundPercentOneDecimal(usedPct),
+                                detail = if (remaining >= 0L) {
+                                    "${MoneyFormatter.formatInr(remaining, trimZeroPaise = true)} left"
+                                } else {
+                                    "Over by ${MoneyFormatter.formatInr(abs(remaining), trimZeroPaise = true)}"
+                                },
+                                valueColor = when {
+                                    usedPct > 100.0 -> semantic.expense
+                                    usedPct >= 80.0 -> semantic.warning
+                                    else -> semantic.income
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        state.periodType == PeriodType.YEAR && annualBudget != null -> {
+                            val effectiveBudget = (annualBudget + snapshot.totals.incomePaise).coerceAtLeast(1L)
+                            val usedPct = (snapshot.totals.expensePaise.toDouble() / effectiveBudget.toDouble()) * 100.0
+                            val remaining = (annualBudget + snapshot.totals.incomePaise) - snapshot.totals.expensePaise
+                            val moSuffix = if (snapshot.budgetedMonthsInYear > 0) " (${snapshot.budgetedMonthsInYear}m)" else ""
+                            InsightMetricCard(
+                                icon = Icons.Rounded.AccountBalanceWallet,
+                                title = "Year Budget Used",
+                                value = AnalyticsCalculator.roundPercentOneDecimal(usedPct),
+                                detail = if (remaining >= 0L) {
+                                    "${MoneyFormatter.formatInr(remaining, trimZeroPaise = true)} left$moSuffix"
+                                } else {
+                                    "Over ${MoneyFormatter.formatInr(abs(remaining), trimZeroPaise = true)}$moSuffix"
+                                },
+                                valueColor = when {
+                                    usedPct > 100.0 -> semantic.expense
+                                    usedPct >= 80.0 -> semantic.warning
+                                    else -> semantic.income
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        else -> {
+                            val savingsPctStr = snapshot.totals.savingsPercentage?.let {
+                                AnalyticsCalculator.roundPercentOneDecimal(it)
+                            } ?: "—"
+                            val savingsDetail = if (snapshot.totals.incomePaise > 0L) {
+                                "Net ${MoneyFormatter.formatInr(snapshot.totals.savingsPaise, trimZeroPaise = true)}"
+                            } else {
+                                "Add income to track rate"
+                            }
+                            InsightMetricCard(
+                                icon = Icons.Rounded.Savings,
+                                title = "Savings Rate",
+                                value = savingsPctStr,
+                                detail = savingsDetail,
+                                valueColor = when {
+                                    (snapshot.totals.savingsPercentage ?: 0.0) > 0.0 -> semantic.income
+                                    (snapshot.totals.savingsPercentage ?: 0.0) < 0.0 -> semantic.expense
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
 
-            // Payment Method Breakdown Card
+            // Clickable Payment Method Breakdown Card
             if (snapshot.paymentMethodBreakdown.isNotEmpty()) {
                 item(key = "payment_methods") {
                     PaymentMethodBreakdownCard(
                         items = snapshot.paymentMethodBreakdown,
-                        trimZeroPaise = trimZeroPaise
+                        trimZeroPaise = trimZeroPaise,
+                        onMethodClick = { summary -> selectedPaymentSummary = summary }
                     )
                 }
             }
@@ -522,6 +724,114 @@ fun AnalyticsScreen(
                 onCustomDateRangeSelected(start, end)
             }
         )
+    }
+
+    // Payment Method Transactions Drilldown Sheet
+    val activeSummary = selectedPaymentSummary
+    if (activeSummary != null && snapshot != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { selectedPaymentSummary = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.testTag("payment_method_transactions_sheet")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+            ) {
+                // Sheet Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${activeSummary.paymentMethod.label} Expenses",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${snapshot.periodRange.label} · ${activeSummary.transactionCount} expense${if (activeSummary.transactionCount == 1) "" else "s"} (${AnalyticsCalculator.roundPercentOneDecimal(activeSummary.percentage)})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = semantic.expense.copy(alpha = 0.12f)
+                    ) {
+                        Text(
+                            text = MoneyFormatter.formatInr(activeSummary.totalPaise, trimZeroPaise = trimZeroPaise),
+                            style = SpendWiseTextStyles.AmountRow,
+                            color = semantic.expense,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .testTag("payment_method_tx_list")
+                ) {
+                    items(activeSummary.transactions, key = { it.id }) { tx ->
+                        TransactionRowItem(
+                            transaction = tx,
+                            category = state.categoriesById[tx.categoryId],
+                            dateFormat = state.settings.dateFormat,
+                            showDate = true,
+                            onClick = {
+                                selectedPaymentSummary = null
+                                onTransactionClick(tx.id)
+                            },
+                            modifier = Modifier.testTag("payment_method_tx_item_${tx.id}")
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = {
+                        val method = activeSummary.paymentMethod
+                        selectedPaymentSummary = null
+                        onPaymentMethodDrilldown(
+                            method,
+                            snapshot.periodRange.startMillis,
+                            snapshot.periodRange.endExclusiveMillis
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .testTag("payment_method_filter_transactions_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FilterList,
+                        contentDescription = null,
+                        tint = semantic.iconAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Filter in Transactions")
+                }
+            }
+        }
     }
 }
 
@@ -609,6 +919,7 @@ private fun InsightMetricCard(
     valueColor: Color = MaterialTheme.colorScheme.onSurface,
     modifier: Modifier = Modifier
 ) {
+    val semantic = SpendWiseThemeExtras.colors
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
@@ -620,7 +931,7 @@ private fun InsightMetricCard(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = semantic.iconAccent,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))

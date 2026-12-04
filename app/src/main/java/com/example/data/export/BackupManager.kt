@@ -6,6 +6,7 @@ import com.example.data.local.entity.TransactionEntity
 import com.example.domain.model.AppSettings
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
+import com.example.domain.model.IconColorTheme
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
@@ -35,6 +36,7 @@ data class BackupSettingsDto(
     val confirmBeforeDelete: Boolean = true,
     val themePalette: String = ThemePalette.EMERALD.name,
     val textColorTheme: String = TextColorTheme.DEFAULT.name,
+    val iconColorTheme: String = IconColorTheme.THEME_MATCHED.name,
     val dailyReminderEnabled: Boolean = false,
     val dailyReminderCount: Int = 1,
     val dailyReminderTimes: List<String> = AppSettings.DEFAULT_REMINDER_TIMES
@@ -139,6 +141,7 @@ object BackupManager {
                 confirmBeforeDelete = settings.confirmBeforeDelete,
                 themePalette = settings.themePalette.name,
                 textColorTheme = settings.textColorTheme.name,
+                iconColorTheme = settings.iconColorTheme.name,
                 dailyReminderEnabled = settings.dailyReminderEnabled,
                 dailyReminderCount = settings.dailyReminderCount,
                 dailyReminderTimes = settings.dailyReminderTimes
@@ -310,6 +313,8 @@ object BackupManager {
             .getOrDefault(ThemePalette.EMERALD)
         val textTheme = runCatching { TextColorTheme.valueOf(payload.settings.textColorTheme) }
             .getOrDefault(TextColorTheme.DEFAULT)
+        val iconTheme = runCatching { IconColorTheme.valueOf(payload.settings.iconColorTheme) }
+            .getOrDefault(IconColorTheme.THEME_MATCHED)
         val safeTimes = payload.settings.dailyReminderTimes
             .filter { it.matches(Regex("^\\d{2}:\\d{2}$")) }
             .takeIf { it.isNotEmpty() }
@@ -322,6 +327,7 @@ object BackupManager {
                     themeMode = themeMode,
                     themePalette = palette,
                     textColorTheme = textTheme,
+                    iconColorTheme = iconTheme,
                     dateFormat = dateFormat,
                     firstDayOfWeek = firstDayOfWeek,
                     biometricLockEnabled = payload.settings.biometricLockEnabled,

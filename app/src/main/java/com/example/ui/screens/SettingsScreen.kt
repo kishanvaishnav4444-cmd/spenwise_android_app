@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -105,6 +106,7 @@ import com.example.data.export.ValidatedBackupData
 import com.example.domain.model.AppSettings
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
+import com.example.domain.model.IconColorTheme
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
@@ -141,6 +143,7 @@ fun SettingsScreen(
     onThemeModeChange: (ThemeMode) -> Unit,
     onThemePaletteChange: (ThemePalette) -> Unit,
     onTextColorThemeChange: (TextColorTheme) -> Unit,
+    onIconColorThemeChange: (IconColorTheme) -> Unit,
     onDateFormatChange: (DateFormatOption) -> Unit,
     onFirstDayChange: (FirstDayOfWeekOption) -> Unit,
     onBiometricToggle: (Boolean) -> Unit,
@@ -180,6 +183,7 @@ fun SettingsScreen(
     var showThemeDialog by remember { mutableStateOf(false) }
     var showPaletteDialog by remember { mutableStateOf(false) }
     var showTextColorDialog by remember { mutableStateOf(false) }
+    var showIconColorDialog by remember { mutableStateOf(false) }
     var showReminderScheduleDialog by remember { mutableStateOf(false) }
     var showDateFormatDialog by remember { mutableStateOf(false) }
     var showFirstDayDialog by remember { mutableStateOf(false) }
@@ -441,7 +445,7 @@ fun SettingsScreen(
                     Icon(
                         imageVector = Icons.Rounded.ColorLens,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = semantic.iconAccent
                     )
                     Spacer(modifier = Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -478,6 +482,41 @@ fun SettingsScreen(
                     onClick = { showTextColorDialog = true },
                     testTag = "settings_text_color_row"
                 )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showIconColorDialog = true }
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .testTag("settings_icon_color_row"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Style,
+                        contentDescription = null,
+                        tint = semantic.iconAccent
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Icon Color",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = settings.iconColorTheme.label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    PaletteSwatchDot(semantic.iconAccent)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 SettingsToggleRow(
                     icon = Icons.Rounded.VisibilityOff,
@@ -788,6 +827,19 @@ fun SettingsScreen(
                 showTextColorDialog = false
             },
             onDismiss = { showTextColorDialog = false }
+        )
+    }
+
+    // Icon Color Picker Dialog
+    if (showIconColorDialog) {
+        IconColorThemeDialog(
+            selected = settings.iconColorTheme,
+            isDarkTheme = isDarkPreview,
+            onSelect = { iconTheme ->
+                onIconColorThemeChange(iconTheme)
+                showIconColorDialog = false
+            },
+            onDismiss = { showIconColorDialog = false }
         )
     }
 
@@ -1194,7 +1246,7 @@ private fun SettingsRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
-    iconTint: Color = MaterialTheme.colorScheme.primary,
+    iconTint: Color = SpendWiseThemeExtras.colors.iconAccent,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
     testTag: String
 ) {
@@ -1236,7 +1288,7 @@ private fun SettingsToggleRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(imageVector = icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Icon(imageVector = icon, contentDescription = null, tint = SpendWiseThemeExtras.colors.iconAccent)
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)

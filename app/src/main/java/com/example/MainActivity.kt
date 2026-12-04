@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.SpendWiseDatabase
 import com.example.data.preferences.SettingsDataStore
 import com.example.data.repository.SpendWiseRepository
+import com.example.domain.model.IconColorTheme
 import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.ThemePalette
@@ -171,7 +172,8 @@ class MainActivity : FragmentActivity() {
             SpendWiseTheme(
                 themeMode = activeThemeMode,
                 themePalette = activeSettings?.themePalette ?: ThemePalette.EMERALD,
-                textColorTheme = activeSettings?.textColorTheme ?: TextColorTheme.DEFAULT
+                textColorTheme = activeSettings?.textColorTheme ?: TextColorTheme.DEFAULT,
+                iconColorTheme = activeSettings?.iconColorTheme ?: IconColorTheme.THEME_MATCHED
             ) {
                 Box(
                     modifier = Modifier

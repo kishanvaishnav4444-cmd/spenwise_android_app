@@ -312,5 +312,138 @@ class SpendWiseCalculationsTest {
         assertEquals("0%", AnalyticsCalculator.roundPercentOneDecimal(Double.POSITIVE_INFINITY))
         assertEquals("12.5%", AnalyticsCalculator.roundPercentOneDecimal(12.5))
         assertEquals("100%", AnalyticsCalculator.roundPercentOneDecimal(100.0))
+
+        // PaymentMethodSpendSummary includes exact matching expense transactions sorted newest-first
+        val multiUpi = listOf(
+            tx(10, TransactionType.EXPENSE, 15_000L, 1L, LocalDate.of(2026, 6, 1)).copy(paymentMethod = PaymentMethod.UPI),
+            tx(11, TransactionType.EXPENSE, 25_000L, 1L, LocalDate.of(2026, 6, 5)).copy(paymentMethod = PaymentMethod.UPI),
+            tx(12, TransactionType.EXPENSE, 10_000L, 1L, LocalDate.of(2026, 6, 3)).copy(paymentMethod = PaymentMethod.CASH)
+        )
+        val drilldown = AnalyticsCalculator.calculatePaymentMethodBreakdown(multiUpi)
+        assertEquals(listOf(11L, 10L), drilldown[0].transactions.map { it.id })
+        assertEquals(listOf(12L), drilldown[1].transactions.map { it.id })
+    }
+
+    @Test
+    fun `no-spend days calculation handles on-track, partial shortfall, exhausted budget, and zero days`() {
+        // ₹2,000 left, 15 days left, ₹200/day -> can afford 10 spend days -> 5 no-spend days needed
+        val shortfall = AnalyticsCalculator.calculateNoSpendDaysNeeded(
+            remainingBudgetPaise = 200_000L,
+            dailySpendPaise = 20_000L,
+            remainingDaysInMonth = 15
+        )
+        assertFalse(shortfall.isBudgetExhausted)
+        assertEquals(10, shortfall.affordableSpendDays)
+        assertEquals(5, shortfall.noSpendDaysNeeded)
+        assertEquals(13_333L, shortfall.safeDailyLimitPaise)
+
+        // ₹4,000 left, 15 days left, ₹200/day -> covers all 15 days -> 0 no-spend days needed
+        val healthy = AnalyticsCalculator.calculateNoSpendDaysNeeded(
+            remainingBudgetPaise = 400_000L,
+            dailySpendPaise = 20_000L,
+            remainingDaysInMonth = 15
+        )
+        assertFalse(healthy.isBudgetExhausted)
+        assertEquals(15, healthy.affordableSpendDays)
+        assertEquals(0, healthy.noSpendDaysNeeded)
+
+        // Exhausted (₹0 or negative remaining) -> all remaining days must be no-spend days
+        val exhausted = AnalyticsCalculator.calculateNoSpendDaysNeeded(
+            remainingBudgetPaise = -50_000L,
+            dailySpendPaise = 20_000L,
+            remainingDaysInMonth = 12
+        )
+        assertTrue(exhausted.isBudgetExhausted)
+        assertEquals(0, exhausted.affordableSpendDays)
+        assertEquals(12, exhausted.noSpendDaysNeeded)
+        assertEquals(0L, exhausted.safeDailyLimitPaise)
+
+        // Month complete (0 remaining days)
+        val completed = AnalyticsCalculator.calculateNoSpendDaysNeeded(
+            remainingBudgetPaise = 100_000L,
+            dailySpendPaise = 20_000L,
+            remainingDaysInMonth = 0
+        )
+        assertEquals(0, completed.noSpendDaysNeeded)
+        assertEquals(0, completed.affordableSpendDays)
+    }
+
+    @Test
+    fun `weekly and monthly budget estimators use actual month and year calendar days`() {
+        // 28-day Feb 2026 (365-day year) at ₹700/week -> ₹100/day -> ₹2,800/month, ₹36,500/year
+        val feb2026 = AnalyticsCalculator.estimateBudgetFromWeeklyUsage(
+            weeklyUsagePaise = 70_000L,
+            referenceMonth = java.time.YearMonth.of(2026, 2)
+        )
+        assertEquals(28, feb2026.daysInMonth)
+        assertEquals(365, feb2026.daysInYear)
+        assertEquals(10_000L, feb2026.dailyUsagePaise)
+        assertEquals(280_000L, feb2026.monthlyBudgetNeededPaise)
+        assertEquals(3_650_000L, feb2026.yearlyNeedPaise)
+
+        // 29-day leap Feb 2024 (366-day year) at ₹700/week -> ₹100/day -> ₹2,900/month, ₹36,600/year
+        val feb2024 = AnalyticsCalculator.estimateBudgetFromWeeklyUsage(
+            weeklyUsagePaise = 70_000L,
+            referenceMonth = java.time.YearMonth.of(2024, 2)
+        )
+        assertEquals(29, feb2024.daysInMonth)
+        assertEquals(366, feb2024.daysInYear)
+        assertEquals(290_000L, feb2024.monthlyBudgetNeededPaise)
+        assertEquals(3_660_000L, feb2024.yearlyNeedPaise)
+
+        // 30-day Nov 2026 monthly estimator at ₹30,000/month -> ₹1,000/day, ₹3,60,000/year
+        val nov2026 = AnalyticsCalculator.estimateBudgetFromMonthlyUsage(
+            monthlyUsagePaise = 3_000_000L,
+            referenceMonth = java.time.YearMonth.of(2026, 11)
+        )
+        assertEquals(30, nov2026.daysInMonth)
+        assertEquals(100_000L, nov2026.dailyUsagePaise)
+        assertEquals(3_000_000L, nov2026.monthlyBudgetNeededPaise)
+        assertEquals(36_000_000L, nov2026.yearlyNeedPaise)
+    }
+
+    @Test
+    fun `yearly analytics computes highest month, active month avg, annual budget, and avoids current-month dilution`() {
+        val budgets = listOf(
+            BudgetEntity(1L, 2026, 11, BudgetEntity.OVERALL_CATEGORY_ID, 500_000L), // ₹5,000 Nov
+            BudgetEntity(2L, 2026, 12, BudgetEntity.OVERALL_CATEGORY_ID, 600_000L)  // ₹6,000 Dec
+        )
+        val txs = listOf(
+            // Started tracking in Nov 2026: ₹3,000 in Nov, ₹1,000 in first 5 days of Dec (₹200/day)
+            tx(1, TransactionType.EXPENSE, 300_000L, 1L, LocalDate.of(2026, 11, 10)),
+            tx(2, TransactionType.EXPENSE, 100_000L, 1L, LocalDate.of(2026, 12, 2))
+        )
+
+        val snapshot = AnalyticsCalculator.computeAnalytics(
+            allTransactions = txs,
+            categoriesById = categoriesById,
+            periodType = PeriodType.YEAR,
+            anchorDate = LocalDate.of(2026, 12, 5),
+            zoneId = istZone,
+            today = LocalDate.of(2026, 12, 5),
+            budgets = budgets
+        )
+
+        assertEquals(365, snapshot.daysInReferenceYear)
+        assertEquals(2, snapshot.activeMonthsInYear)
+        assertEquals(200_000L, snapshot.activeMonthAverageSpendPaise) // ₹4,000 / 2 active months
+        assertEquals(java.time.YearMonth.of(2026, 11), snapshot.highestMonth?.yearMonth)
+        assertEquals(300_000L, snapshot.highestMonth?.totalPaise)
+        assertEquals(1_100_000L, snapshot.periodAnnualBudgetPaise) // ₹5,000 + ₹6,000
+        assertEquals(2, snapshot.budgetedMonthsInYear)
+
+        // Budget forecast for Dec 2026 must use Dec's own pace (₹1,000 / 5 elapsed days = ₹200/day),
+        // NOT ₹4,000 / 339 elapsed days in the year!
+        val forecast = snapshot.budgetForecast
+        assertNotNull(forecast)
+        forecast!!
+        assertEquals(java.time.YearMonth.of(2026, 12), forecast.referenceMonth)
+        assertEquals(20_000L, forecast.dailyUsagePaise)
+        assertEquals(620_000L, forecast.estimatedMonthlyNeedPaise) // ₹200 * 31 days
+        assertNotNull(forecast.noSpendPlan)
+        // Remaining in Dec = ₹6,000 - ₹1,000 = ₹5,000; 26 remaining days; ₹200/day -> 25 affordable -> 1 no-spend day!
+        assertEquals(26, forecast.noSpendPlan!!.remainingDaysInMonth)
+        assertEquals(25, forecast.noSpendPlan!!.affordableSpendDays)
+        assertEquals(1, forecast.noSpendPlan!!.noSpendDaysNeeded)
     }
 }

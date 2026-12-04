@@ -13,6 +13,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.example.domain.model.IconColorTheme
 import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.ThemePalette
@@ -36,7 +37,8 @@ data class SpendWiseSemanticColors(
     val cardElevated: Color,
     val heroGradientStart: Color,
     val heroGradientMid: Color,
-    val heroGradientEnd: Color
+    val heroGradientEnd: Color,
+    val iconAccent: Color
 )
 
 private fun buildBaseColorScheme(palette: ThemePalette, isDark: Boolean): ColorScheme = when (palette) {
@@ -435,6 +437,402 @@ private fun buildBaseColorScheme(palette: ThemePalette, isDark: Boolean): ColorS
             onErrorContainer = OnErrorContainerLight
         )
     }
+
+    ThemePalette.OCEAN_TEAL -> if (isDark) {
+        darkColorScheme(
+            primary = Color(0xFF5AD8E0),
+            onPrimary = Color(0xFF00363A),
+            primaryContainer = Color(0xFF004F55),
+            onPrimaryContainer = Color(0xFFC2F5F8),
+            secondary = Color(0xFF9ACBD0),
+            onSecondary = Color(0xFF0E3337),
+            secondaryContainer = Color(0xFF20484C),
+            onSecondaryContainer = Color(0xFFD5EFF2),
+            tertiary = Color(0xFF6FE0B4),
+            onTertiary = Color(0xFF003824),
+            tertiaryContainer = Color(0xFF0B5239),
+            onTertiaryContainer = Color(0xFFC4F7E2),
+            background = Color(0xFF091315),
+            onBackground = Color(0xFFE8F4F5),
+            surface = Color(0xFF101E21),
+            onSurface = Color(0xFFE8F4F5),
+            surfaceVariant = Color(0xFF1A2D31),
+            onSurfaceVariant = Color(0xFF95B3B8),
+            surfaceContainerLowest = Color(0xFF091315),
+            surfaceContainerLow = Color(0xFF0D191C),
+            surfaceContainer = Color(0xFF101E21),
+            surfaceContainerHigh = Color(0xFF17272B),
+            surfaceContainerHighest = Color(0xFF1E3237),
+            outline = Color(0xFF344F54),
+            outlineVariant = Color(0xFF203539),
+            error = ErrorDark,
+            onError = OnErrorDark,
+            errorContainer = ErrorContainerDark,
+            onErrorContainer = OnErrorContainerDark
+        )
+    } else {
+        lightColorScheme(
+            primary = Color(0xFF0B6E75),
+            onPrimary = Color.White,
+            primaryContainer = Color(0xFFCEF2F5),
+            onPrimaryContainer = Color(0xFF002629),
+            secondary = Color(0xFF3B6E73),
+            onSecondary = Color.White,
+            secondaryContainer = Color(0xFFDCEFF1),
+            onSecondaryContainer = Color(0xFF102C2F),
+            tertiary = Color(0xFF1E8E6E),
+            onTertiary = Color.White,
+            tertiaryContainer = Color(0xFFD2F4E9),
+            onTertiaryContainer = Color(0xFF042B20),
+            background = Color(0xFFF3F9FA),
+            onBackground = Color(0xFF0E1D20),
+            surface = Color.White,
+            onSurface = Color(0xFF0E1D20),
+            surfaceVariant = Color(0xFFE5F0F2),
+            onSurfaceVariant = Color(0xFF4B6266),
+            surfaceContainerLowest = Color.White,
+            surfaceContainerLow = Color(0xFFF8FCFC),
+            surfaceContainer = Color.White,
+            surfaceContainerHigh = Color(0xFFEBF4F5),
+            surfaceContainerHighest = Color(0xFFE1ECEE),
+            outline = Color(0xFFBFD3D6),
+            outlineVariant = Color(0xFFD8E6E8),
+            error = ErrorLight,
+            onError = OnErrorLight,
+            errorContainer = ErrorContainerLight,
+            onErrorContainer = OnErrorContainerLight
+        )
+    }
+
+    ThemePalette.MIDNIGHT_INDIGO -> if (isDark) {
+        darkColorScheme(
+            primary = Color(0xFF9FB2FF),
+            onPrimary = Color(0xFF101F6B),
+            primaryContainer = Color(0xFF24358E),
+            onPrimaryContainer = Color(0xFFDEE4FF),
+            secondary = Color(0xFFB3BDE8),
+            onSecondary = Color(0xFF1D274D),
+            secondaryContainer = Color(0xFF303B66),
+            onSecondaryContainer = Color(0xFFE0E5FA),
+            tertiary = Color(0xFF7EC8F2),
+            onTertiary = Color(0xFF04324A),
+            tertiaryContainer = Color(0xFF144966),
+            onTertiaryContainer = Color(0xFFD1EEFF),
+            background = Color(0xFF0B0E1A),
+            onBackground = Color(0xFFECEFFA),
+            surface = Color(0xFF131829),
+            onSurface = Color(0xFFECEFFA),
+            surfaceVariant = Color(0xFF1F263D),
+            onSurfaceVariant = Color(0xFFA0A9C9),
+            surfaceContainerLowest = Color(0xFF0B0E1A),
+            surfaceContainerLow = Color(0xFF101423),
+            surfaceContainer = Color(0xFF131829),
+            surfaceContainerHigh = Color(0xFF1B2136),
+            surfaceContainerHighest = Color(0xFF232B44),
+            outline = Color(0xFF3D4769),
+            outlineVariant = Color(0xFF262E47),
+            error = ErrorDark,
+            onError = OnErrorDark,
+            errorContainer = ErrorContainerDark,
+            onErrorContainer = OnErrorContainerDark
+        )
+    } else {
+        lightColorScheme(
+            primary = Color(0xFF2D3E9F),
+            onPrimary = Color.White,
+            primaryContainer = Color(0xFFDFE5FF),
+            onPrimaryContainer = Color(0xFF0B1659),
+            secondary = Color(0xFF505D8F),
+            onSecondary = Color.White,
+            secondaryContainer = Color(0xFFE5E9FA),
+            onSecondaryContainer = Color(0xFF172042),
+            tertiary = Color(0xFF3B82B6),
+            onTertiary = Color.White,
+            tertiaryContainer = Color(0xFFD8EEFC),
+            onTertiaryContainer = Color(0xFF082840),
+            background = Color(0xFFF5F6FC),
+            onBackground = Color(0xFF13172B),
+            surface = Color.White,
+            onSurface = Color(0xFF13172B),
+            surfaceVariant = Color(0xFFE9ECF7),
+            onSurfaceVariant = Color(0xFF525A75),
+            surfaceContainerLowest = Color.White,
+            surfaceContainerLow = Color(0xFFF9FAFE),
+            surfaceContainer = Color.White,
+            surfaceContainerHigh = Color(0xFFEDF0FA),
+            surfaceContainerHighest = Color(0xFFE3E7F5),
+            outline = Color(0xFFC5CBE0),
+            outlineVariant = Color(0xFFDDE1F0),
+            error = ErrorLight,
+            onError = OnErrorLight,
+            errorContainer = ErrorContainerLight,
+            onErrorContainer = OnErrorContainerLight
+        )
+    }
+
+    ThemePalette.FOREST_SAGE -> if (isDark) {
+        darkColorScheme(
+            primary = Color(0xFF8FD488),
+            onPrimary = Color(0xFF0E380B),
+            primaryContainer = Color(0xFF235220),
+            onPrimaryContainer = Color(0xFFD6F7D2),
+            secondary = Color(0xFFB5CCA9),
+            onSecondary = Color(0xFF22351A),
+            secondaryContainer = Color(0xFF354A2C),
+            onSecondaryContainer = Color(0xFFE0EED8),
+            tertiary = Color(0xFFE5C470),
+            onTertiary = Color(0xFF3B2C02),
+            tertiaryContainer = Color(0xFF54410D),
+            onTertiaryContainer = Color(0xFFFCE9B8),
+            background = Color(0xFF0D130C),
+            onBackground = Color(0xFFEEF4EC),
+            surface = Color(0xFF151E14),
+            onSurface = Color(0xFFEEF4EC),
+            surfaceVariant = Color(0xFF212D20),
+            onSurfaceVariant = Color(0xFFA3B59F),
+            surfaceContainerLowest = Color(0xFF0D130C),
+            surfaceContainerLow = Color(0xFF121911),
+            surfaceContainer = Color(0xFF151E14),
+            surfaceContainerHigh = Color(0xFF1D281C),
+            surfaceContainerHighest = Color(0xFF253324),
+            outline = Color(0xFF41543E),
+            outlineVariant = Color(0xFF2A3828),
+            error = ErrorDark,
+            onError = OnErrorDark,
+            errorContainer = ErrorContainerDark,
+            onErrorContainer = OnErrorContainerDark
+        )
+    } else {
+        lightColorScheme(
+            primary = Color(0xFF3A6B35),
+            onPrimary = Color.White,
+            primaryContainer = Color(0xFFD9F2D5),
+            onPrimaryContainer = Color(0xFF0C2B09),
+            secondary = Color(0xFF5F7558),
+            onSecondary = Color.White,
+            secondaryContainer = Color(0xFFE6EFE2),
+            onSecondaryContainer = Color(0xFF1C2B17),
+            tertiary = Color(0xFFA67C2E),
+            onTertiary = Color.White,
+            tertiaryContainer = Color(0xFFF9EBD0),
+            onTertiaryContainer = Color(0xFF332304),
+            background = Color(0xFFF6F9F4),
+            onBackground = Color(0xFF151F14),
+            surface = Color.White,
+            onSurface = Color(0xFF151F14),
+            surfaceVariant = Color(0xFFEBF0E8),
+            onSurfaceVariant = Color(0xFF536350),
+            surfaceContainerLowest = Color.White,
+            surfaceContainerLow = Color(0xFFFAFDF9),
+            surfaceContainer = Color.White,
+            surfaceContainerHigh = Color(0xFFEFF4EC),
+            surfaceContainerHighest = Color(0xFFE5ECE1),
+            outline = Color(0xFFC5D2C1),
+            outlineVariant = Color(0xFFDDE6DA),
+            error = ErrorLight,
+            onError = OnErrorLight,
+            errorContainer = ErrorContainerLight,
+            onErrorContainer = OnErrorContainerLight
+        )
+    }
+
+    ThemePalette.CRIMSON_RUBY -> if (isDark) {
+        darkColorScheme(
+            primary = Color(0xFFFF8C9A),
+            onPrimary = Color(0xFF570716),
+            primaryContainer = Color(0xFF781527),
+            onPrimaryContainer = Color(0xFFFFD9DE),
+            secondary = Color(0xFFE0B4BC),
+            onSecondary = Color(0xFF422128),
+            secondaryContainer = Color(0xFF57333A),
+            onSecondaryContainer = Color(0xFFFCE0E5),
+            tertiary = Color(0xFFF2BE7E),
+            onTertiary = Color(0xFF452703),
+            tertiaryContainer = Color(0xFF613B0E),
+            onTertiaryContainer = Color(0xFFFFE5C7),
+            background = Color(0xFF160D0F),
+            onBackground = Color(0xFFFAEDEF),
+            surface = Color(0xFF211518),
+            onSurface = Color(0xFFFAEDEF),
+            surfaceVariant = Color(0xFF301F23),
+            onSurfaceVariant = Color(0xFFC7A3AA),
+            surfaceContainerLowest = Color(0xFF160D0F),
+            surfaceContainerLow = Color(0xFF1C1114),
+            surfaceContainer = Color(0xFF211518),
+            surfaceContainerHigh = Color(0xFF2B1C20),
+            surfaceContainerHighest = Color(0xFF362328),
+            outline = Color(0xFF593D43),
+            outlineVariant = Color(0xFF3B272B),
+            error = ErrorDark,
+            onError = OnErrorDark,
+            errorContainer = ErrorContainerDark,
+            onErrorContainer = OnErrorContainerDark
+        )
+    } else {
+        lightColorScheme(
+            primary = Color(0xFFA41E34),
+            onPrimary = Color.White,
+            primaryContainer = Color(0xFFFFDADF),
+            onPrimaryContainer = Color(0xFF3F030E),
+            secondary = Color(0xFF7A4B54),
+            onSecondary = Color.White,
+            secondaryContainer = Color(0xFFF7E1E5),
+            onSecondaryContainer = Color(0xFF2E1218),
+            tertiary = Color(0xFFC47A2C),
+            onTertiary = Color.White,
+            tertiaryContainer = Color(0xFFFCE6CC),
+            onTertiaryContainer = Color(0xFF3B2003),
+            background = Color(0xFFFCF6F7),
+            onBackground = Color(0xFF241316),
+            surface = Color.White,
+            onSurface = Color(0xFF241316),
+            surfaceVariant = Color(0xFFF5E9EB),
+            onSurfaceVariant = Color(0xFF6E5358),
+            surfaceContainerLowest = Color.White,
+            surfaceContainerLow = Color(0xFFFDFBFB),
+            surfaceContainer = Color.White,
+            surfaceContainerHigh = Color(0xFFF8ECEE),
+            surfaceContainerHighest = Color(0xFFF0E1E4),
+            outline = Color(0xFFDEC5C9),
+            outlineVariant = Color(0xFFEFDCE0),
+            error = ErrorLight,
+            onError = OnErrorLight,
+            errorContainer = ErrorContainerLight,
+            onErrorContainer = OnErrorContainerLight
+        )
+    }
+
+    ThemePalette.AMBER_BRONZE -> if (isDark) {
+        darkColorScheme(
+            primary = Color(0xFFFFBC6B),
+            onPrimary = Color(0xFF472700),
+            primaryContainer = Color(0xFF663B05),
+            onPrimaryContainer = Color(0xFFFFE2BE),
+            secondary = Color(0xFFE0C09F),
+            onSecondary = Color(0xFF3E2B15),
+            secondaryContainer = Color(0xFF543E26),
+            onSecondaryContainer = Color(0xFFFAE4CD),
+            tertiary = Color(0xFF7BD9C4),
+            onTertiary = Color(0xFF00382E),
+            tertiaryContainer = Color(0xFF0D5245),
+            onTertiaryContainer = Color(0xFFC8F7EC),
+            background = Color(0xFF15100B),
+            onBackground = Color(0xFFF7EFE6),
+            surface = Color(0xFF201811),
+            onSurface = Color(0xFFF7EFE6),
+            surfaceVariant = Color(0xFF2E2319),
+            onSurfaceVariant = Color(0xFFC4B09B),
+            surfaceContainerLowest = Color(0xFF15100B),
+            surfaceContainerLow = Color(0xFF1B140E),
+            surfaceContainer = Color(0xFF201811),
+            surfaceContainerHigh = Color(0xFF2A2017),
+            surfaceContainerHighest = Color(0xFF34281D),
+            outline = Color(0xFF544434),
+            outlineVariant = Color(0xFF382C21),
+            error = ErrorDark,
+            onError = OnErrorDark,
+            errorContainer = ErrorContainerDark,
+            onErrorContainer = OnErrorContainerDark
+        )
+    } else {
+        lightColorScheme(
+            primary = Color(0xFF9E5B13),
+            onPrimary = Color.White,
+            primaryContainer = Color(0xFFFFE2C2),
+            onPrimaryContainer = Color(0xFF361B00),
+            secondary = Color(0xFF7A5D41),
+            onSecondary = Color.White,
+            secondaryContainer = Color(0xFFF5E6D7),
+            onSecondaryContainer = Color(0xFF2D1D0D),
+            tertiary = Color(0xFF2B7A69),
+            onTertiary = Color.White,
+            tertiaryContainer = Color(0xFFD2F2EA),
+            onTertiaryContainer = Color(0xFF042B23),
+            background = Color(0xFFFAF6F1),
+            onBackground = Color(0xFF21180F),
+            surface = Color.White,
+            onSurface = Color(0xFF21180F),
+            surfaceVariant = Color(0xFFF3EBE1),
+            onSurfaceVariant = Color(0xFF695848),
+            surfaceContainerLowest = Color.White,
+            surfaceContainerLow = Color(0xFFFDFBF8),
+            surfaceContainer = Color.White,
+            surfaceContainerHigh = Color(0xFFF5EEE6),
+            surfaceContainerHighest = Color(0xFFEDE4D9),
+            outline = Color(0xFFD9C9B8),
+            outlineVariant = Color(0xFFEBE0D4),
+            error = ErrorLight,
+            onError = OnErrorLight,
+            errorContainer = ErrorContainerLight,
+            onErrorContainer = OnErrorContainerLight
+        )
+    }
+
+    ThemePalette.SLATE_GRAPHITE -> if (isDark) {
+        darkColorScheme(
+            primary = Color(0xFF9EC0DE),
+            onPrimary = Color(0xFF0E2940),
+            primaryContainer = Color(0xFF233F57),
+            onPrimaryContainer = Color(0xFFD9EBFA),
+            secondary = Color(0xFFB5C4D1),
+            onSecondary = Color(0xFF1F2D38),
+            secondaryContainer = Color(0xFF31414E),
+            onSecondaryContainer = Color(0xFFE1EBF2),
+            tertiary = Color(0xFF78D0DE),
+            onTertiary = Color(0xFF00353D),
+            tertiaryContainer = Color(0xFF104D57),
+            onTertiaryContainer = Color(0xFFC8F1F7),
+            background = Color(0xFF0C1014),
+            onBackground = Color(0xFFEDF2F7),
+            surface = Color(0xFF141B21),
+            onSurface = Color(0xFFEDF2F7),
+            surfaceVariant = Color(0xFF202A33),
+            onSurfaceVariant = Color(0xFF9FB0BF),
+            surfaceContainerLowest = Color(0xFF0C1014),
+            surfaceContainerLow = Color(0xFF11161C),
+            surfaceContainer = Color(0xFF141B21),
+            surfaceContainerHigh = Color(0xFF1C252E),
+            surfaceContainerHighest = Color(0xFF25303B),
+            outline = Color(0xFF404F5C),
+            outlineVariant = Color(0xFF28333D),
+            error = ErrorDark,
+            onError = OnErrorDark,
+            errorContainer = ErrorContainerDark,
+            onErrorContainer = OnErrorContainerDark
+        )
+    } else {
+        lightColorScheme(
+            primary = Color(0xFF3B4F66),
+            onPrimary = Color.White,
+            primaryContainer = Color(0xFFDCE7F2),
+            onPrimaryContainer = Color(0xFF0E1D2E),
+            secondary = Color(0xFF5C6B7A),
+            onSecondary = Color.White,
+            secondaryContainer = Color(0xFFE6ECF2),
+            onSecondaryContainer = Color(0xFF1B2630),
+            tertiary = Color(0xFF2F7D8C),
+            onTertiary = Color.White,
+            tertiaryContainer = Color(0xFFD4EFF5),
+            onTertiaryContainer = Color(0xFF052A32),
+            background = Color(0xFFF4F6F9),
+            onBackground = Color(0xFF131A21),
+            surface = Color.White,
+            onSurface = Color(0xFF131A21),
+            surfaceVariant = Color(0xFFE8EDF2),
+            onSurfaceVariant = Color(0xFF52606E),
+            surfaceContainerLowest = Color.White,
+            surfaceContainerLow = Color(0xFFF9FBFC),
+            surfaceContainer = Color.White,
+            surfaceContainerHigh = Color(0xFFEDF1F5),
+            surfaceContainerHighest = Color(0xFFE3E9EF),
+            outline = Color(0xFFC4CED8),
+            outlineVariant = Color(0xFFDCE3EA),
+            error = ErrorLight,
+            onError = OnErrorLight,
+            errorContainer = ErrorContainerLight,
+            onErrorContainer = OnErrorContainerLight
+        )
+    }
 }
 
 private fun applyTextColorTheme(
@@ -508,6 +906,68 @@ private fun applyTextColorTheme(
             onSurfaceVariant = Color(0xFF2D3338)
         )
     }
+    TextColorTheme.SLATE -> if (isDark) {
+        scheme.copy(
+            onBackground = Color(0xFFE2E8F0),
+            onSurface = Color(0xFFE2E8F0),
+            onSurfaceVariant = Color(0xFF94A3B8)
+        )
+    } else {
+        scheme.copy(
+            onBackground = Color(0xFF1E293B),
+            onSurface = Color(0xFF1E293B),
+            onSurfaceVariant = Color(0xFF475569)
+        )
+    }
+    TextColorTheme.PLUM -> if (isDark) {
+        scheme.copy(
+            onBackground = Color(0xFFF2E8FA),
+            onSurface = Color(0xFFF2E8FA),
+            onSurfaceVariant = Color(0xFFBBA3D0)
+        )
+    } else {
+        scheme.copy(
+            onBackground = Color(0xFF2B163B),
+            onSurface = Color(0xFF2B163B),
+            onSurfaceVariant = Color(0xFF624675)
+        )
+    }
+    TextColorTheme.OCEAN -> if (isDark) {
+        scheme.copy(
+            onBackground = Color(0xFFE2F5F8),
+            onSurface = Color(0xFFE2F5F8),
+            onSurfaceVariant = Color(0xFF93BDC4)
+        )
+    } else {
+        scheme.copy(
+            onBackground = Color(0xFF0C2D36),
+            onSurface = Color(0xFF0C2D36),
+            onSurfaceVariant = Color(0xFF3E626B)
+        )
+    }
+    TextColorTheme.CRIMSON_INK -> if (isDark) {
+        scheme.copy(
+            onBackground = Color(0xFFFAE8ED),
+            onSurface = Color(0xFFFAE8ED),
+            onSurfaceVariant = Color(0xFFCFA3B0)
+        )
+    } else {
+        scheme.copy(
+            onBackground = Color(0xFF36121C),
+            onSurface = Color(0xFF36121C),
+            onSurfaceVariant = Color(0xFF704551)
+        )
+    }
+}
+
+private fun resolveIconAccent(
+    iconColorTheme: IconColorTheme,
+    colorScheme: ColorScheme,
+    isDark: Boolean
+): Color = when (iconColorTheme) {
+    IconColorTheme.THEME_MATCHED -> colorScheme.primary
+    IconColorTheme.MONOCHROME -> colorScheme.onSurface
+    else -> Color(if (isDark) iconColorTheme.previewDarkArgb else iconColorTheme.previewLightArgb)
 }
 
 private fun buildHeroGradient(palette: ThemePalette): Triple<Color, Color, Color> = when (palette) {
@@ -517,9 +977,19 @@ private fun buildHeroGradient(palette: ThemePalette): Triple<Color, Color, Color
     ThemePalette.AMETHYST -> Triple(Color(0xFF2E1A6B), Color(0xFF4B2FA6), Color(0xFF6947C9))
     ThemePalette.ROSE -> Triple(Color(0xFF6B1636), Color(0xFF96254E), Color(0xFFBD3968))
     ThemePalette.OBSIDIAN_GOLD -> Triple(Color(0xFF181C1F), Color(0xFF2A3136), Color(0xFF5A4820))
+    ThemePalette.OCEAN_TEAL -> Triple(Color(0xFF053B40), Color(0xFF0A5C63), Color(0xFF148087))
+    ThemePalette.MIDNIGHT_INDIGO -> Triple(Color(0xFF172163), Color(0xFF26368E), Color(0xFF3B4FB8))
+    ThemePalette.FOREST_SAGE -> Triple(Color(0xFF1F3D1C), Color(0xFF315C2C), Color(0xFF487D42))
+    ThemePalette.CRIMSON_RUBY -> Triple(Color(0xFF5C0C1A), Color(0xFF8A162B), Color(0xFFB3253E))
+    ThemePalette.AMBER_BRONZE -> Triple(Color(0xFF593106), Color(0xFF854B0D), Color(0xFFB36818))
+    ThemePalette.SLATE_GRAPHITE -> Triple(Color(0xFF1C2733), Color(0xFF2F4054), Color(0xFF455D78))
 }
 
-private fun buildSemanticColors(palette: ThemePalette, isDark: Boolean): SpendWiseSemanticColors {
+private fun buildSemanticColors(
+    palette: ThemePalette,
+    isDark: Boolean,
+    iconAccent: Color
+): SpendWiseSemanticColors {
     val (gStart, gMid, gEnd) = buildHeroGradient(palette)
     return if (isDark) {
         SpendWiseSemanticColors(
@@ -532,7 +1002,8 @@ private fun buildSemanticColors(palette: ThemePalette, isDark: Boolean): SpendWi
             cardElevated = CardSurfaceDark,
             heroGradientStart = gStart,
             heroGradientMid = gMid,
-            heroGradientEnd = gEnd
+            heroGradientEnd = gEnd,
+            iconAccent = iconAccent
         )
     } else {
         SpendWiseSemanticColors(
@@ -545,13 +1016,14 @@ private fun buildSemanticColors(palette: ThemePalette, isDark: Boolean): SpendWi
             cardElevated = CardSurfaceLight,
             heroGradientStart = gStart,
             heroGradientMid = gMid,
-            heroGradientEnd = gEnd
+            heroGradientEnd = gEnd,
+            iconAccent = iconAccent
         )
     }
 }
 
 val LocalSpendWiseColors = staticCompositionLocalOf {
-    buildSemanticColors(ThemePalette.EMERALD, isDark = false)
+    buildSemanticColors(ThemePalette.EMERALD, isDark = false, iconAccent = EmeraldPrimaryLight)
 }
 
 object SpendWiseThemeExtras {
@@ -565,6 +1037,7 @@ fun SpendWiseTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     themePalette: ThemePalette = ThemePalette.EMERALD,
     textColorTheme: TextColorTheme = TextColorTheme.DEFAULT,
+    iconColorTheme: IconColorTheme = IconColorTheme.THEME_MATCHED,
     content: @Composable () -> Unit
 ) {
     val isDark = when (themeMode) {
@@ -574,7 +1047,8 @@ fun SpendWiseTheme(
     }
     val baseScheme = buildBaseColorScheme(themePalette, isDark)
     val colorScheme = applyTextColorTheme(baseScheme, textColorTheme, isDark)
-    val semanticColors = buildSemanticColors(themePalette, isDark)
+    val iconAccent = resolveIconAccent(iconColorTheme, colorScheme, isDark)
+    val semanticColors = buildSemanticColors(themePalette, isDark, iconAccent)
 
     CompositionLocalProvider(LocalSpendWiseColors provides semanticColors) {
         MaterialTheme(

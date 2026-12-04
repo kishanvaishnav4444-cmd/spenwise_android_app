@@ -17,6 +17,7 @@ import com.example.domain.model.AppSettings
 import com.example.domain.model.BalanceHealth
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
+import com.example.domain.model.IconColorTheme
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
@@ -210,6 +211,7 @@ class SpendWiseRepository(
     suspend fun setThemeMode(mode: ThemeMode) = settingsDataStore.setThemeMode(mode)
     suspend fun setThemePalette(palette: ThemePalette) = settingsDataStore.setThemePalette(palette)
     suspend fun setTextColorTheme(theme: TextColorTheme) = settingsDataStore.setTextColorTheme(theme)
+    suspend fun setIconColorTheme(theme: IconColorTheme) = settingsDataStore.setIconColorTheme(theme)
     suspend fun setDateFormat(format: DateFormatOption) = settingsDataStore.setDateFormat(format)
     suspend fun setFirstDayOfWeek(option: FirstDayOfWeekOption) = settingsDataStore.setFirstDayOfWeek(option)
     suspend fun setBiometricLockEnabled(enabled: Boolean) = settingsDataStore.setBiometricLockEnabled(enabled)
@@ -372,6 +374,17 @@ class SpendWiseRepository(
         }
 
         val budgetCtx = resolvePdfBudgetContext(allBudgets, allTransactions, targetMonths, zoneId)
+        val isMultiMonthExport = targetMonths.size > 1
+        val effectiveBudgetIncome = if (isMultiMonthExport && budgetCtx.overallBudgetPaise != null) {
+            periodUnfilteredIncome
+        } else {
+            budgetCtx.budgetIncomePaise
+        }
+        val effectiveBudgetSpent = if (isMultiMonthExport && budgetCtx.overallBudgetPaise != null) {
+            allInRange.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountPaise }
+        } else {
+            budgetCtx.budgetSpentPaise
+        }
         val billTitle = when (typeFilter) {
             TransactionType.EXPENSE -> "Expense Bill & Summary"
             TransactionType.INCOME -> "Income Statement"
@@ -387,8 +400,8 @@ class SpendWiseRepository(
             zoneId = zoneId,
             overallBudgetPaise = budgetCtx.overallBudgetPaise,
             budgetPeriodLabel = budgetCtx.budgetPeriodLabel,
-            budgetIncomePaise = budgetCtx.budgetIncomePaise,
-            budgetSpentPaise = budgetCtx.budgetSpentPaise,
+            budgetIncomePaise = effectiveBudgetIncome,
+            budgetSpentPaise = effectiveBudgetSpent,
             periodUnfilteredIncomePaise = periodUnfilteredIncome,
             isSingleReceipt = false
         )

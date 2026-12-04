@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppSettings
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
+import com.example.domain.model.IconColorTheme
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
@@ -31,6 +32,7 @@ class SettingsDataStore(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val THEME_PALETTE = stringPreferencesKey("theme_palette")
         val TEXT_COLOR_THEME = stringPreferencesKey("text_color_theme")
+        val ICON_COLOR_THEME = stringPreferencesKey("icon_color_theme")
         val DATE_FORMAT = stringPreferencesKey("date_format")
         val FIRST_DAY_OF_WEEK = stringPreferencesKey("first_day_of_week")
         val BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock_enabled")
@@ -68,6 +70,9 @@ class SettingsDataStore(private val context: Context) {
             textColorTheme = prefs[Keys.TEXT_COLOR_THEME]
                 ?.let { runCatching { TextColorTheme.valueOf(it) }.getOrNull() }
                 ?: TextColorTheme.DEFAULT,
+            iconColorTheme = prefs[Keys.ICON_COLOR_THEME]
+                ?.let { runCatching { IconColorTheme.valueOf(it) }.getOrNull() }
+                ?: IconColorTheme.THEME_MATCHED,
             dateFormat = prefs[Keys.DATE_FORMAT]
                 ?.let { runCatching { DateFormatOption.valueOf(it) }.getOrNull() }
                 ?: DateFormatOption.DD_MM_YYYY,
@@ -109,6 +114,10 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setTextColorTheme(theme: TextColorTheme) {
         context.spendWiseDataStore.edit { it[Keys.TEXT_COLOR_THEME] = theme.name }
+    }
+
+    suspend fun setIconColorTheme(theme: IconColorTheme) {
+        context.spendWiseDataStore.edit { it[Keys.ICON_COLOR_THEME] = theme.name }
     }
 
     suspend fun setDateFormat(format: DateFormatOption) {
@@ -178,6 +187,7 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.THEME_MODE] = settings.themeMode.name
             prefs[Keys.THEME_PALETTE] = settings.themePalette.name
             prefs[Keys.TEXT_COLOR_THEME] = settings.textColorTheme.name
+            prefs[Keys.ICON_COLOR_THEME] = settings.iconColorTheme.name
             prefs[Keys.DATE_FORMAT] = settings.dateFormat.name
             prefs[Keys.FIRST_DAY_OF_WEEK] = settings.firstDayOfWeek.name
             prefs[Keys.LOW_BALANCE_THRESHOLD_PAISE] = settings.lowBalanceThresholdPaise

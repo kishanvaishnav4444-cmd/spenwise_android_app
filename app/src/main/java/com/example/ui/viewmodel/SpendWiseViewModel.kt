@@ -21,6 +21,7 @@ import com.example.domain.model.BalanceHealth
 import com.example.domain.model.BalanceStatus
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
+import com.example.domain.model.IconColorTheme
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.PeriodType
 import com.example.domain.model.TextColorTheme
@@ -63,17 +64,20 @@ sealed interface UiEvent {
     ) : UiEvent
 }
 
+private fun defaultCustomStartDate(today: LocalDate = LocalDate.now()): LocalDate =
+    today.minusDays((YearMonth.from(today).lengthOfMonth() - 1).toLong())
+
 private data class PeriodSelection(
     val type: PeriodType = PeriodType.MONTH,
     val anchorDate: LocalDate = LocalDate.now(),
-    val customStartDate: LocalDate = LocalDate.now().minusDays(29),
+    val customStartDate: LocalDate = defaultCustomStartDate(),
     val customEndDate: LocalDate = LocalDate.now()
 )
 
 data class HomeUiState(
     val periodType: PeriodType = PeriodType.MONTH,
     val anchorDate: LocalDate = LocalDate.now(),
-    val customStartDate: LocalDate = LocalDate.now().minusDays(29),
+    val customStartDate: LocalDate = defaultCustomStartDate(),
     val customEndDate: LocalDate = LocalDate.now(),
     val analytics: AnalyticsSnapshot? = null,
     val balanceHealth: BalanceHealth = BalanceHealth(),
@@ -113,9 +117,10 @@ data class BudgetsUiState(
 data class AnalyticsUiState(
     val periodType: PeriodType = PeriodType.MONTH,
     val anchorDate: LocalDate = LocalDate.now(),
-    val customStartDate: LocalDate = LocalDate.now().minusDays(29),
+    val customStartDate: LocalDate = defaultCustomStartDate(),
     val customEndDate: LocalDate = LocalDate.now(),
     val snapshot: AnalyticsSnapshot? = null,
+    val categoriesById: Map<Long, CategoryEntity> = emptyMap(),
     val settings: AppSettings = AppSettings()
 )
 
@@ -187,7 +192,8 @@ class SpendWiseViewModel(
             zoneId = zone,
             today = today,
             customStartDate = period.customStartDate,
-            customEndDate = period.customEndDate
+            customEndDate = period.customEndDate,
+            budgets = allBudgets
         )
         val todayStart = DateUtils.startOfDayMillis(today, zone)
         val todayEnd = DateUtils.endOfDayExclusiveMillis(today, zone)
@@ -335,9 +341,10 @@ class SpendWiseViewModel(
         settings,
         _analyticsPeriod
     ) { allTxs, allCats, allBudgets, appSettings, period ->
+        val catsById = allCats.associateBy { it.id }
         val snapshot = AnalyticsCalculator.computeAnalytics(
             allTransactions = allTxs,
-            categoriesById = allCats.associateBy { it.id },
+            categoriesById = catsById,
             periodType = period.type,
             anchorDate = period.anchorDate,
             firstDayOfWeek = appSettings.firstDayOfWeek,
@@ -352,6 +359,7 @@ class SpendWiseViewModel(
             customStartDate = period.customStartDate,
             customEndDate = period.customEndDate,
             snapshot = snapshot,
+            categoriesById = catsById,
             settings = appSettings
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AnalyticsUiState())
@@ -399,7 +407,7 @@ class SpendWiseViewModel(
         _homePeriod.update { current ->
             if (current.type == PeriodType.CUSTOM) {
                 val today = LocalDate.now()
-                current.copy(customStartDate = today.minusDays(29), customEndDate = today)
+                current.copy(customStartDate = defaultCustomStartDate(today), customEndDate = today)
             } else {
                 current.copy(anchorDate = LocalDate.now())
             }
@@ -441,7 +449,7 @@ class SpendWiseViewModel(
         _analyticsPeriod.update { current ->
             if (current.type == PeriodType.CUSTOM) {
                 val today = LocalDate.now()
-                current.copy(customStartDate = today.minusDays(29), customEndDate = today)
+                current.copy(customStartDate = defaultCustomStartDate(today), customEndDate = today)
             } else {
                 current.copy(anchorDate = LocalDate.now())
             }
@@ -484,6 +492,20 @@ class SpendWiseViewModel(
         _transactionFilter.value = TransactionFilter(
             type = TransactionType.EXPENSE,
             categoryId = categoryId,
+            startDateMillis = startMillis,
+            endDateExclusiveMillis = endExclusiveMillis,
+            sortOption = TransactionSortOption.DATE_DESC
+        )
+    }
+
+    fun applyPaymentMethodDrilldownFilter(
+        paymentMethod: PaymentMethod,
+        startMillis: Long,
+        endExclusiveMillis: Long
+    ) {
+        _transactionFilter.value = TransactionFilter(
+            type = TransactionType.EXPENSE,
+            paymentMethod = paymentMethod,
             startDateMillis = startMillis,
             endDateExclusiveMillis = endExclusiveMillis,
             sortOption = TransactionSortOption.DATE_DESC
@@ -629,6 +651,13 @@ class SpendWiseViewModel(
         viewModelScope.launch {
             repository.setTextColorTheme(theme)
             _uiEvents.emit(UiEvent.ShowSnackbar("Text color updated to ${theme.label}"))
+        }
+    }
+
+    fun setIconColorTheme(theme: IconColorTheme) {
+        viewModelScope.launch {
+            repository.setIconColorTheme(theme)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Icon color updated to ${theme.label}"))
         }
     }
 

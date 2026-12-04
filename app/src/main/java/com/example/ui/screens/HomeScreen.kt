@@ -66,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.domain.analytics.AnalyticsCalculator
+import com.example.domain.analytics.AnalyticsSnapshot
 import com.example.domain.analytics.BudgetAlertState
 import com.example.domain.analytics.BudgetProgress
 import com.example.domain.analytics.PeriodComparison
@@ -87,6 +88,7 @@ import com.example.ui.theme.SpendWiseTextStyles
 import com.example.ui.theme.SpendWiseThemeExtras
 import com.example.ui.viewmodel.HomeUiState
 import java.time.LocalDate
+import java.time.YearMonth
 import kotlin.math.abs
 
 private const val MASKED_INR = "₹ ••••••"
@@ -172,7 +174,7 @@ fun HomeScreen(
                         Icon(
                             imageVector = if (hideBalances) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                             contentDescription = if (hideBalances) "Show balances" else "Hide balances",
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = SpendWiseThemeExtras.colors.iconAccent
                         )
                     }
                     Surface(
@@ -206,6 +208,7 @@ fun HomeScreen(
             item(key = "hero_summary") {
                 HeroSummaryCard(
                     periodType = state.periodType,
+                    analytics = analytics,
                     totals = analytics.totals,
                     comparison = analytics.comparison,
                     balanceHealth = state.balanceHealth,
@@ -611,6 +614,7 @@ private fun BalanceHealthAlertCard(
 @Composable
 private fun HeroSummaryCard(
     periodType: PeriodType,
+    analytics: AnalyticsSnapshot,
     totals: PeriodTotals,
     comparison: PeriodComparison,
     balanceHealth: BalanceHealth,
@@ -629,9 +633,102 @@ private fun HeroSummaryCard(
         )
     )
 
-    // Unified Monthly Balance = Overall Monthly Budget + This Month's Income - This Month's Expenses
-    val heroTitle = if (balanceHealth.hasMonthlyBudget) "Remaining Monthly Budget" else "Monthly Balance"
-    val heroAmountPaise = balanceHealth.availableBalancePaise
+    val currentYm = YearMonth.now()
+    val viewingDifferentMonth = periodType == PeriodType.MONTH &&
+        YearMonth.from(analytics.periodRange.startDate) != currentYm
+
+    val heroTitle: String
+    val heroAmountPaise: Long
+    val subtitleText: String
+
+    when {
+        periodType == PeriodType.YEAR -> {
+            val yearLabel = analytics.periodRange.label
+            val annualBudget = analytics.periodAnnualBudgetPaise
+            if (annualBudget != null) {
+                heroTitle = "Remaining Annual Budget ($yearLabel)"
+                heroAmountPaise = annualBudget + totals.incomePaise - totals.expensePaise
+                subtitleText = when {
+                    hideBalances -> "Annual summary hidden in privacy mode"
+                    totals.incomePaise > 0L -> {
+                        val bText = MoneyFormatter.formatInr(annualBudget, trimZeroPaise = trimDecimals)
+                        val iText = MoneyFormatter.formatInr(totals.incomePaise, trimZeroPaise = trimDecimals)
+                        val eText = MoneyFormatter.formatInr(totals.expensePaise, trimZeroPaise = trimDecimals)
+                        "${analytics.budgetedMonthsInYear} mo budget $bText + Income $iText − Spent $eText"
+                    }
+                    else -> {
+                        val bText = MoneyFormatter.formatInr(annualBudget, trimZeroPaise = trimDecimals)
+                        val eText = MoneyFormatter.formatInr(totals.expensePaise, trimZeroPaise = trimDecimals)
+                        "${analytics.budgetedMonthsInYear} budgeted month${if (analytics.budgetedMonthsInYear == 1) "" else "s"} ($bText) · Spent: $eText"
+                    }
+                }
+            } else {
+                heroTitle = "Yearly Net Balance ($yearLabel)"
+                heroAmountPaise = totals.savingsPaise
+                subtitleText = if (hideBalances) {
+                    "Annual summary hidden in privacy mode"
+                } else {
+                    val iText = MoneyFormatter.formatInr(totals.incomePaise, trimZeroPaise = trimDecimals)
+                    val eText = MoneyFormatter.formatInr(totals.expensePaise, trimZeroPaise = trimDecimals)
+                    "Income $iText − Spent $eText in $yearLabel"
+                }
+            }
+        }
+
+        viewingDifferentMonth -> {
+            val mLabel = analytics.periodRange.label
+            val mBudget = analytics.periodMonthlyBudgetPaise
+            if (mBudget != null) {
+                heroTitle = "Remaining Budget ($mLabel)"
+                heroAmountPaise = mBudget + totals.incomePaise - totals.expensePaise
+                subtitleText = when {
+                    hideBalances -> "Monthly summary hidden in privacy mode"
+                    totals.incomePaise > 0L -> {
+                        val bText = MoneyFormatter.formatInr(mBudget, trimZeroPaise = trimDecimals)
+                        val iText = MoneyFormatter.formatInr(totals.incomePaise, trimZeroPaise = trimDecimals)
+                        val eText = MoneyFormatter.formatInr(totals.expensePaise, trimZeroPaise = trimDecimals)
+                        "Budget $bText + Income $iText − Spent $eText"
+                    }
+                    else -> {
+                        val bText = MoneyFormatter.formatInr(mBudget, trimZeroPaise = trimDecimals)
+                        val eText = MoneyFormatter.formatInr(totals.expensePaise, trimZeroPaise = trimDecimals)
+                        "Budget $bText · Spent in $mLabel: $eText"
+                    }
+                }
+            } else {
+                heroTitle = "Monthly Balance ($mLabel)"
+                heroAmountPaise = totals.savingsPaise
+                subtitleText = if (hideBalances) {
+                    "Monthly summary hidden in privacy mode"
+                } else {
+                    val iText = MoneyFormatter.formatInr(totals.incomePaise, trimZeroPaise = trimDecimals)
+                    val eText = MoneyFormatter.formatInr(totals.expensePaise, trimZeroPaise = trimDecimals)
+                    "Income $iText − Spent $eText in $mLabel"
+                }
+            }
+        }
+
+        else -> {
+            // Unified Monthly Balance = Overall Monthly Budget + This Month's Income - This Month's Expenses
+            heroTitle = if (balanceHealth.hasMonthlyBudget) "Remaining Monthly Budget" else "Monthly Balance"
+            heroAmountPaise = balanceHealth.availableBalancePaise
+            subtitleText = when {
+                hideBalances -> "Monthly budget summary hidden in privacy mode"
+                balanceHealth.hasMonthlyBudget && balanceHealth.totalIncomePaise > 0L -> {
+                    val bText = MoneyFormatter.formatInr(balanceHealth.monthlyBudgetPaise, trimZeroPaise = trimDecimals)
+                    val iText = MoneyFormatter.formatInr(balanceHealth.totalIncomePaise, trimZeroPaise = trimDecimals)
+                    val eText = MoneyFormatter.formatInr(balanceHealth.totalExpensePaise, trimZeroPaise = trimDecimals)
+                    "Budget $bText + Income $iText − Spent $eText"
+                }
+                balanceHealth.hasMonthlyBudget -> {
+                    val bText = MoneyFormatter.formatInr(balanceHealth.monthlyBudgetPaise, trimZeroPaise = trimDecimals)
+                    val eText = MoneyFormatter.formatInr(balanceHealth.totalExpensePaise, trimZeroPaise = trimDecimals)
+                    "Budget $bText · Spent this month: $eText"
+                }
+                else -> "Set your monthly budget in Budgets to track remaining funds"
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -650,13 +747,18 @@ private fun HeroSummaryCard(
                 Text(
                     text = heroTitle,
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color.White.copy(alpha = 0.86f)
+                    color = Color.White.copy(alpha = 0.86f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (balanceHealth.status == BalanceStatus.LOW || balanceHealth.status == BalanceStatus.INSUFFICIENT) {
+                    if (periodType != PeriodType.YEAR && !viewingDifferentMonth &&
+                        (balanceHealth.status == BalanceStatus.LOW || balanceHealth.status == BalanceStatus.INSUFFICIENT)
+                    ) {
                         val pillBg = if (balanceHealth.status == BalanceStatus.INSUFFICIENT) {
                             Color(0xFFEF4444).copy(alpha = 0.34f)
                         } else {
@@ -720,23 +822,8 @@ private fun HeroSummaryCard(
                 modifier = Modifier.testTag("home_savings_amount")
             )
 
-            // Monthly budget breakdown subtitle
+            // Breakdown subtitle
             Spacer(modifier = Modifier.height(4.dp))
-            val subtitleText = when {
-                hideBalances -> "Monthly budget summary hidden in privacy mode"
-                balanceHealth.hasMonthlyBudget && balanceHealth.totalIncomePaise > 0L -> {
-                    val bText = MoneyFormatter.formatInr(balanceHealth.monthlyBudgetPaise, trimZeroPaise = trimDecimals)
-                    val iText = MoneyFormatter.formatInr(balanceHealth.totalIncomePaise, trimZeroPaise = trimDecimals)
-                    val eText = MoneyFormatter.formatInr(balanceHealth.totalExpensePaise, trimZeroPaise = trimDecimals)
-                    "Budget $bText + Income $iText − Spent $eText"
-                }
-                balanceHealth.hasMonthlyBudget -> {
-                    val bText = MoneyFormatter.formatInr(balanceHealth.monthlyBudgetPaise, trimZeroPaise = trimDecimals)
-                    val eText = MoneyFormatter.formatInr(balanceHealth.totalExpensePaise, trimZeroPaise = trimDecimals)
-                    "Budget $bText · Spent this month: $eText"
-                }
-                else -> "Set your monthly budget in Budgets to track remaining funds"
-            }
             Text(
                 text = subtitleText,
                 style = MaterialTheme.typography.bodySmall,
