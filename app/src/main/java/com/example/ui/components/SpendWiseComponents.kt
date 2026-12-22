@@ -500,6 +500,7 @@ fun TransactionRowItem(
     category: CategoryEntity?,
     dateFormat: DateFormatOption,
     showDate: Boolean = false,
+    knownBanks: List<com.example.data.local.entity.UserBankEntity> = emptyList(),
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -515,7 +516,7 @@ fun TransactionRowItem(
     val title = transaction.description.ifBlank { category?.name ?: transaction.type.label }
     val subtitleParts = buildList {
         add(category?.name ?: "Uncategorized")
-        add(transaction.paymentMethod.label)
+        add(transaction.displayPaymentWithBank)
         if (showDate) {
             add(DateUtils.formatDate(transaction.timestampMillis, dateFormat))
         } else {
@@ -544,13 +545,26 @@ fun TransactionRowItem(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = subtitleParts.joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (transaction.bankKey.isNotBlank()) {
+                    BankEmblemForKey(
+                        bankKey = transaction.bankKey,
+                        bankNameFallback = transaction.bankName,
+                        knownBanks = knownBanks,
+                        size = 18.dp
+                    )
+                }
+                Text(
+                    text = subtitleParts.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         Spacer(modifier = Modifier.width(12.dp))
         Text(

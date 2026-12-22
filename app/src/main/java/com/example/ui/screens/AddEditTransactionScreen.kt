@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,9 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccessTime
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarToday
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
@@ -42,7 +45,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -75,7 +77,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.CustomPaymentMethodEntity
 import com.example.data.local.entity.TransactionEntity
+import com.example.data.local.entity.UserBankEntity
 import com.example.domain.model.AppSettings
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.PeriodType
@@ -84,6 +88,8 @@ import com.example.domain.util.CategoryIcons
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
 import com.example.domain.util.ValidationUtils
+import com.example.ui.components.BankEmblemBadge
+import com.example.ui.components.PaymentMethodIcon
 import com.example.ui.theme.SpendWiseTextStyles
 import com.example.ui.theme.SpendWiseThemeExtras
 import java.time.Instant
@@ -102,10 +108,14 @@ fun AddEditTransactionScreen(
     settings: AppSettings,
     budgets: List<BudgetEntity>,
     transactions: List<TransactionEntity>,
+    paymentMethods: List<CustomPaymentMethodEntity> = emptyList(),
+    enabledBanks: List<UserBankEntity> = emptyList(),
     onSave: (TransactionEntity) -> Unit,
     onDelete: ((TransactionEntity) -> Unit)? = null,
     onOpenBudgets: () -> Unit,
     onManageCategories: () -> Unit,
+    onManagePaymentMethods: () -> Unit = {},
+    onManageBanks: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val isEditing = existingTransaction != null
@@ -136,23 +146,47 @@ fun AddEditTransactionScreen(
                 ?: LocalTime.now().withSecond(0).withNano(0)
         )
     }
-    var paymentMethod by remember(existingTransaction?.id) {
-        mutableStateOf(existingTransaction?.paymentMethod ?: settings.defaultPaymentMethod)
+    val effectivePaymentMethods = remember(paymentMethods) {
+        if (paymentMethods.isNotEmpty()) {
+            paymentMethods
+        } else {
+            listOf(
+                CustomPaymentMethodEntity(id = -1L, name = "UPI", iconKey = "upi", isBankLinked = true, isDefault = true, baseMethod = PaymentMethod.UPI, sortOrder = 0),
+                CustomPaymentMethodEntity(id = -2L, name = "Cash", iconKey = "cash", isBankLinked = false, isDefault = true, baseMethod = PaymentMethod.CASH, sortOrder = 1)
+            )
+        }
     }
-    var notes by remember(existingTransaction?.id) {
-        mutableStateOf(existingTransaction?.notes ?: "")
-    }
-    var tags by remember(existingTransaction?.id) {
+
+    var selectedMethodName by remember(existingTransaction?.id, effectivePaymentMethods) {
         mutableStateOf(
-            existingTransaction?.tags
-                ?.split(",")
-                ?.map { it.trim() }
-                ?.filter { it.isNotEmpty() }
-                ?: emptyList()
+            existingTransaction?.displayPaymentMethodLabel
+                ?: effectivePaymentMethods.firstOrNull {
+                    it.baseMethod == settings.defaultPaymentMethod || it.name.equals(settings.defaultPaymentMethod.label, ignoreCase = true)
+                }?.name
+                ?: effectivePaymentMethods.firstOrNull()?.name
+                ?: "UPI"
         )
     }
-    var tagInput by remember { mutableStateOf("") }
-    var tagError by remember { mutableStateOf<String?>(null) }
+    var selectedBankKey by remember(existingTransaction?.id) {
+        mutableStateOf(existingTransaction?.bankKey ?: "")
+    }
+    var selectedBankName by remember(existingTransaction?.id) {
+        mutableStateOf(existingTransaction?.bankName ?: "")
+    }
+
+    val activeMethod = remember(effectivePaymentMethods, selectedMethodName) {
+        effectivePaymentMethods.firstOrNull { it.name.equals(selectedMethodName, ignoreCase = true) }
+            ?: effectivePaymentMethods.firstOrNull()
+    }
+    val showBankSelector = activeMethod?.isBankLinked == true
+
+    LaunchedEffect(showBankSelector, enabledBanks) {
+        if (showBankSelector && selectedBankKey.isBlank() && enabledBanks.isNotEmpty()) {
+            val defaultBank = enabledBanks.firstOrNull { it.bankKey == "icici" } ?: enabledBanks.first()
+            selectedBankKey = defaultBank.bankKey
+            selectedBankName = defaultBank.name
+        }
+    }
 
     var validation by remember { mutableStateOf(ValidationUtils.TransactionValidationResult()) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -230,37 +264,12 @@ fun AddEditTransactionScreen(
 
     val isFutureDate = remember(selectedDate) { selectedDate.isAfter(LocalDate.now()) }
 
-    fun addCurrentTag() {
-        val err = ValidationUtils.validateTag(tagInput, tags)
-        if (err != null) {
-            tagError = err
-            return
-        }
-        tags = tags + tagInput.trim()
-        tagInput = ""
-        tagError = null
-    }
-
     fun attemptSave() {
-        val finalTags = buildList {
-            addAll(tags)
-            val pending = tagInput.trim()
-            if (pending.isNotEmpty()) {
-                pending.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach { candidate ->
-                    if (size < ValidationUtils.MAX_TAGS_COUNT &&
-                        candidate.length <= ValidationUtils.MAX_TAG_LENGTH &&
-                        none { it.equals(candidate, ignoreCase = true) }
-                    ) {
-                        add(candidate)
-                    }
-                }
-            }
-        }
         val result = ValidationUtils.validateTransaction(
             amountPaise = parsedPaise,
             categoryId = selectedCategoryId,
             description = description.trim(),
-            notes = notes.trim(),
+            notes = "",
             type = type,
             availableBalanceBeforeTxPaise = availableBeforeThisTx,
             lowBalanceThresholdPaise = settings.lowBalanceThresholdPaise,
@@ -271,6 +280,15 @@ fun AddEditTransactionScreen(
         validation = result
         if (!result.isValid) return
 
+        val chosenMethod = activeMethod
+        val baseEnum = chosenMethod?.baseMethod ?: when (selectedMethodName.lowercase()) {
+            "upi" -> PaymentMethod.UPI
+            "cash" -> PaymentMethod.CASH
+            else -> PaymentMethod.OTHER
+        }
+        val finalBankKey = if (chosenMethod?.isBankLinked == true) selectedBankKey else ""
+        val finalBankName = if (chosenMethod?.isBankLinked == true) selectedBankName else ""
+
         val timestamp = DateUtils.toEpochMillis(selectedDate, selectedTime)
         val now = System.currentTimeMillis()
         val entity = TransactionEntity(
@@ -280,11 +298,15 @@ fun AddEditTransactionScreen(
             categoryId = selectedCategoryId!!,
             description = description.trim(),
             timestampMillis = timestamp,
-            paymentMethod = paymentMethod,
-            notes = notes.trim(),
-            tags = finalTags.joinToString(", "),
+            paymentMethod = baseEnum,
+            notes = "",
+            tags = "",
             createdAtMillis = existingTransaction?.createdAtMillis ?: now,
-            updatedAtMillis = now
+            updatedAtMillis = now,
+            modeId = existingTransaction?.modeId ?: 1L,
+            paymentMethodName = chosenMethod?.name ?: selectedMethodName,
+            bankName = finalBankName,
+            bankKey = finalBankKey
         )
 
         // If expense exceeds Available Balance (non-blocking mode), ask user to confirm
@@ -309,13 +331,7 @@ fun AddEditTransactionScreen(
                 actions = {
                     if (isEditing && onDelete != null) {
                         IconButton(
-                            onClick = {
-                                if (settings.confirmBeforeDelete) {
-                                    showDeleteConfirm = true
-                                } else {
-                                    onDelete(existingTransaction)
-                                }
-                            },
+                            onClick = { showDeleteConfirm = true },
                             modifier = Modifier.testTag("edit_tx_delete_button")
                         ) {
                             Icon(
@@ -640,7 +656,7 @@ fun AddEditTransactionScreen(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Sentences,
-                    imeAction = ImeAction.Next
+                    imeAction = ImeAction.Done
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -709,100 +725,138 @@ fun AddEditTransactionScreen(
                 }
             }
 
-            // Payment Method
+            // Payment Method (UPI & Cash by default, plus user-added custom methods)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Payment Method", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Payment Method", style = MaterialTheme.typography.titleSmall)
+                    TextButton(
+                        onClick = onManagePaymentMethods,
+                        modifier = Modifier.testTag("tx_manage_payment_methods_button")
+                    ) {
+                        Text("Manage")
+                    }
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    PaymentMethod.entries.forEach { method ->
+                    effectivePaymentMethods.forEach { method ->
+                        val isSelected = selectedMethodName.equals(method.name, ignoreCase = true)
                         FilterChip(
-                            selected = paymentMethod == method,
-                            onClick = { paymentMethod = method },
-                            label = { Text(method.label) },
-                            modifier = Modifier.testTag("tx_payment_${method.name.lowercase()}")
+                            selected = isSelected,
+                            onClick = {
+                                selectedMethodName = method.name
+                                if (!method.isBankLinked) {
+                                    selectedBankKey = ""
+                                    selectedBankName = ""
+                                } else if (selectedBankKey.isBlank() && enabledBanks.isNotEmpty()) {
+                                    val defaultBank = enabledBanks.firstOrNull { it.bankKey == "icici" } ?: enabledBanks.first()
+                                    selectedBankKey = defaultBank.bankKey
+                                    selectedBankName = defaultBank.name
+                                }
+                            },
+                            leadingIcon = {
+                                PaymentMethodIcon(
+                                    iconKey = method.iconKey,
+                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(method.name) },
+                            modifier = Modifier.testTag("tx_payment_${method.name.lowercase().replace(" ", "_")}")
                         )
                     }
                 }
             }
 
-            // Optional Tags
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "Tags (optional · ${tags.size}/${ValidationUtils.MAX_TAGS_COUNT})",
-                    style = MaterialTheme.typography.titleSmall
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = tagInput,
-                        onValueChange = {
-                            if (it.length <= ValidationUtils.MAX_TAG_LENGTH) {
-                                tagInput = it
-                                tagError = null
-                            }
-                        },
-                        placeholder = { Text("Add tag (e.g. office, weekend)") },
-                        singleLine = true,
-                        isError = tagError != null,
-                        supportingText = tagError?.let { msg -> { Text(msg) } },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { addCurrentTag() }),
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp)
-                    )
-                    IconButton(onClick = { addCurrentTag() }) {
-                        Icon(
-                            Icons.Rounded.Add,
-                            contentDescription = "Add tag",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-                if (tags.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+            // Dynamic Bank Selector when chosen payment method is bank-linked (works on Expense & Income)
+            AnimatedVisibility(
+                visible = showBankSelector,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        tags.forEach { tag ->
-                            InputChip(
-                                selected = true,
-                                onClick = { tags = tags - tag },
-                                label = { Text("#$tag") },
-                                trailingIcon = {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Remove tag", modifier = Modifier.size(16.dp))
-                                }
+                        Text("Select Bank", style = MaterialTheme.typography.titleSmall)
+                        TextButton(
+                            onClick = onManageBanks,
+                            modifier = Modifier.testTag("tx_manage_banks_button")
+                        ) {
+                            Text("+ Add / Manage")
+                        }
+                    }
+                    if (enabledBanks.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onManageBanks)
+                        ) {
+                            Text(
+                                text = "No active banks. Tap to enable ICICI, BoB, SBI, or add your bank.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(14.dp)
                             )
+                        }
+                    } else {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            enabledBanks.forEach { bank ->
+                                val isBankSelected = selectedBankKey == bank.bankKey
+                                val bankAccent = Color(bank.primaryColorArgb.toInt())
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isBankSelected) bankAccent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        width = if (isBankSelected) 1.6.dp else 1.dp,
+                                        color = if (isBankSelected) bankAccent else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            selectedBankKey = bank.bankKey
+                                            selectedBankName = bank.name
+                                        }
+                                        .testTag("tx_bank_chip_${bank.bankKey}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        BankEmblemBadge(
+                                            bankKey = bank.bankKey,
+                                            shortCode = bank.shortCode,
+                                            primaryColorArgb = bank.primaryColorArgb,
+                                            secondaryColorArgb = bank.secondaryColorArgb,
+                                            iconKey = bank.iconKey,
+                                            size = 26.dp
+                                        )
+                                        Text(
+                                            text = bank.shortCode.ifBlank { bank.name },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (isBankSelected) bankAccent else MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = if (isBankSelected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-
-            // Optional Notes
-            OutlinedTextField(
-                value = notes,
-                onValueChange = {
-                    if (it.length <= ValidationUtils.MAX_NOTES_LENGTH) {
-                        notes = it
-                        validation = validation.copy(notesError = null)
-                    }
-                },
-                label = { Text("Notes (optional)") },
-                placeholder = { Text("Receipt details, split info, or memo") },
-                supportingText = { Text("${notes.length} / ${ValidationUtils.MAX_NOTES_LENGTH}") },
-                isError = validation.notesError != null,
-                minLines = 3,
-                maxLines = 5,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tx_notes_input"),
-                shape = RoundedCornerShape(14.dp)
-            )
 
             Button(
                 onClick = { attemptSave() },
@@ -896,14 +950,17 @@ fun AddEditTransactionScreen(
     if (showDeleteConfirm && existingTransaction != null && onDelete != null) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Delete transaction?") },
-            text = { Text("This will permanently remove this transaction from your ledger.") },
+            title = { Text("Move to Trash?") },
+            text = { Text("This transaction will be moved to Trash. You can restore it or delete it permanently from Trash.") },
             confirmButton = {
-                TextButton(onClick = {
-                    showDeleteConfirm = false
-                    onDelete(existingTransaction)
-                }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete(existingTransaction)
+                    },
+                    modifier = Modifier.testTag("confirm_delete_tx_button")
+                ) {
+                    Text("Move to Trash", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {

@@ -10,11 +10,13 @@ import com.example.data.local.entity.AppModeEntity
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.BusinessEntryEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.CustomPaymentMethodEntity
 import com.example.data.local.entity.LoanEntity
 import com.example.data.local.entity.LoanPaymentEntity
 import com.example.data.local.entity.ModeRecordEntity
 import com.example.data.local.entity.StockEntryEntity
 import com.example.data.local.entity.TransactionEntity
+import com.example.data.local.entity.UserBankEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -37,7 +39,7 @@ interface CategoryDao {
     @Query("SELECT COUNT(*) FROM categories")
     suspend fun count(): Int
 
-    @Query("SELECT COUNT(*) FROM transactions WHERE categoryId = :categoryId")
+    @Query("SELECT COUNT(*) FROM transactions WHERE categoryId = :categoryId AND isDeleted = 0")
     suspend fun countTransactionsUsingCategory(categoryId: Long): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -61,16 +63,22 @@ interface CategoryDao {
 
 @Dao
 interface TransactionDao {
-    @Query("SELECT * FROM transactions ORDER BY timestampMillis DESC, id DESC")
+    @Query("SELECT * FROM transactions WHERE isDeleted = 0 ORDER BY timestampMillis DESC, id DESC")
     fun observeAll(): Flow<List<TransactionEntity>>
 
-    @Query("SELECT * FROM transactions WHERE modeId = :modeId ORDER BY timestampMillis DESC, id DESC")
+    @Query("SELECT * FROM transactions WHERE modeId = :modeId AND isDeleted = 0 ORDER BY timestampMillis DESC, id DESC")
     fun observeForMode(modeId: Long): Flow<List<TransactionEntity>>
 
-    @Query("SELECT * FROM transactions ORDER BY timestampMillis DESC, id DESC")
+    @Query("SELECT * FROM transactions WHERE modeId = :modeId AND isDeleted = 1 ORDER BY deletedAtMillis DESC, id DESC")
+    fun observeDeletedForMode(modeId: Long): Flow<List<TransactionEntity>>
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE modeId = :modeId AND isDeleted = 1")
+    fun observeDeletedCountForMode(modeId: Long): Flow<Int>
+
+    @Query("SELECT * FROM transactions WHERE isDeleted = 0 ORDER BY timestampMillis DESC, id DESC")
     suspend fun getAllSnapshot(): List<TransactionEntity>
 
-    @Query("SELECT * FROM transactions WHERE modeId = :modeId ORDER BY timestampMillis DESC, id DESC")
+    @Query("SELECT * FROM transactions WHERE modeId = :modeId AND isDeleted = 0 ORDER BY timestampMillis DESC, id DESC")
     suspend fun getForModeSnapshot(modeId: Long): List<TransactionEntity>
 
     @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
@@ -80,19 +88,28 @@ interface TransactionDao {
     suspend fun getById(id: Long): TransactionEntity?
 
     @Query(
-        "SELECT * FROM transactions WHERE modeId = :modeId AND timestampMillis >= :startMillis AND timestampMillis < :endExclusiveMillis " +
+        "SELECT * FROM transactions WHERE modeId = :modeId AND isDeleted = 0 AND timestampMillis >= :startMillis AND timestampMillis < :endExclusiveMillis " +
             "ORDER BY timestampMillis DESC, id DESC"
     )
     suspend fun getInRangeForModeSnapshot(modeId: Long, startMillis: Long, endExclusiveMillis: Long): List<TransactionEntity>
 
     @Query(
-        "SELECT * FROM transactions WHERE timestampMillis >= :startMillis AND timestampMillis < :endExclusiveMillis " +
+        "SELECT * FROM transactions WHERE isDeleted = 0 AND timestampMillis >= :startMillis AND timestampMillis < :endExclusiveMillis " +
             "ORDER BY timestampMillis DESC, id DESC"
     )
     suspend fun getInRangeSnapshot(startMillis: Long, endExclusiveMillis: Long): List<TransactionEntity>
 
     @Query("UPDATE transactions SET categoryId = :targetCategoryId, updatedAtMillis = :updatedAt WHERE categoryId = :sourceCategoryId")
     suspend fun reassignCategory(sourceCategoryId: Long, targetCategoryId: Long, updatedAt: Long)
+
+    @Query("UPDATE transactions SET isDeleted = 1, deletedAtMillis = :deletedAtMillis WHERE id = :id")
+    suspend fun softDeleteById(id: Long, deletedAtMillis: Long)
+
+    @Query("UPDATE transactions SET isDeleted = 0, deletedAtMillis = NULL WHERE id = :id")
+    suspend fun restoreById(id: Long)
+
+    @Query("DELETE FROM transactions WHERE modeId = :modeId AND isDeleted = 1")
+    suspend fun emptyTrashForMode(modeId: Long)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(transaction: TransactionEntity): Long
@@ -324,4 +341,61 @@ interface ModeRecordDao {
 
     @Query("DELETE FROM mode_records")
     suspend fun deleteAll()
+}
+
+@Dao
+interface CustomPaymentMethodDao {
+    @Query("SELECT * FROM custom_payment_methods ORDER BY sortOrder ASC, id ASC")
+    fun observeAll(): Flow<List<CustomPaymentMethodEntity>>
+
+    @Query("SELECT * FROM custom_payment_methods ORDER BY sortOrder ASC, id ASC")
+    suspend fun getAllSnapshot(): List<CustomPaymentMethodEntity>
+
+    @Query("SELECT COUNT(*) FROM custom_payment_methods")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(method: CustomPaymentMethodEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(method: CustomPaymentMethodEntity): Long
+
+    @Update
+    suspend fun update(method: CustomPaymentMethodEntity)
+
+    @Delete
+    suspend fun delete(method: CustomPaymentMethodEntity)
+
+    @Query("DELETE FROM custom_payment_methods WHERE id = :id AND isDefault = 0")
+    suspend fun deleteCustomById(id: Long)
+}
+
+@Dao
+interface UserBankDao {
+    @Query("SELECT * FROM user_banks ORDER BY sortOrder ASC, name ASC")
+    fun observeAll(): Flow<List<UserBankEntity>>
+
+    @Query("SELECT * FROM user_banks WHERE isEnabled = 1 ORDER BY sortOrder ASC, name ASC")
+    fun observeEnabled(): Flow<List<UserBankEntity>>
+
+    @Query("SELECT * FROM user_banks WHERE bankKey = :bankKey LIMIT 1")
+    suspend fun getByKey(bankKey: String): UserBankEntity?
+
+    @Query("SELECT COUNT(*) FROM user_banks")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(bank: UserBankEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(bank: UserBankEntity): Long
+
+    @Update
+    suspend fun update(bank: UserBankEntity)
+
+    @Query("UPDATE user_banks SET isEnabled = :enabled WHERE id = :id")
+    suspend fun setEnabled(id: Long, enabled: Boolean)
+
+    @Delete
+    suspend fun delete(bank: UserBankEntity)
 }

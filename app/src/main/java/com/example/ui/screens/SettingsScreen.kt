@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Block
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Alarm
@@ -118,6 +120,8 @@ import com.example.data.export.PdfBillData
 import com.example.data.export.PdfBillExporter
 import com.example.data.export.ValidatedBackupData
 import com.example.data.local.entity.AppModeEntity
+import com.example.data.local.entity.CustomPaymentMethodEntity
+import com.example.data.local.entity.UserBankEntity
 import com.example.domain.model.AppSettings
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
@@ -195,6 +199,12 @@ fun SettingsScreen(
     onDailyReminderConfigChange: (enabled: Boolean, count: Int, times: List<String>) -> Unit,
     onResetSettings: () -> Unit,
     onOpenCategories: () -> Unit,
+    onOpenPaymentMethods: () -> Unit = {},
+    onOpenBanks: () -> Unit = {},
+    onOpenTrash: () -> Unit = {},
+    paymentMethods: List<CustomPaymentMethodEntity> = emptyList(),
+    banks: List<UserBankEntity> = emptyList(),
+    deletedTransactionCount: Int = 0,
     onOpenAbout: () -> Unit,
     onCountRangeMatches: suspend (startMillis: Long, endExclusiveMillis: Long, typeFilter: TransactionType?) -> Int,
     onGenerateCsv: suspend (startMillis: Long, endExclusiveMillis: Long, typeFilter: TransactionType?, includeSummaryRow: Boolean) -> Pair<String, Int>,
@@ -919,6 +929,44 @@ fun SettingsScreen(
                         onClick = onOpenCategories,
                         testTag = "settings_categories_row"
                     )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    val methodSummary = remember(paymentMethods) {
+                        if (paymentMethods.isEmpty()) "UPI, Cash"
+                        else paymentMethods.joinToString(", ") { it.name }
+                    }
+                    SettingsRow(
+                        icon = Icons.Rounded.Payments,
+                        title = "Payment Methods",
+                        subtitle = "$methodSummary · Add custom methods",
+                        onClick = onOpenPaymentMethods,
+                        testTag = "settings_payment_methods_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    val bankSummary = remember(banks) {
+                        val enabled = banks.filter { it.isEnabled }
+                        if (enabled.isEmpty()) "ICICI, BoB, SBI"
+                        else enabled.take(4).joinToString(", ") { it.shortCode } +
+                            if (enabled.size > 4) " +${enabled.size - 4}" else ""
+                    }
+                    SettingsRow(
+                        icon = Icons.Rounded.AccountBalance,
+                        title = "Indian Banks & Custom Banks",
+                        subtitle = "$bankSummary · Browse 49+ banks or add your own",
+                        onClick = onOpenBanks,
+                        testTag = "settings_banks_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsRow(
+                        icon = Icons.Rounded.DeleteOutline,
+                        title = "Trash / Bin",
+                        subtitle = if (deletedTransactionCount == 0) {
+                            "No deleted transactions"
+                        } else {
+                            "$deletedTransactionCount deleted item${if (deletedTransactionCount == 1) "" else "s"} · Restore or delete permanently"
+                        },
+                        onClick = onOpenTrash,
+                        testTag = "settings_trash_row"
+                    )
                 }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 // Add Home Screen Widget — blurred when already placed on Home, with informative toast on tap
@@ -1243,11 +1291,21 @@ fun SettingsScreen(
 
     // Default Payment Method Dialog
     if (showDefaultPaymentDialog) {
+        val dynamicOptions = remember(paymentMethods) {
+            if (paymentMethods.isEmpty()) {
+                listOf(PaymentMethod.UPI, PaymentMethod.CASH)
+            } else {
+                paymentMethods.map { it.baseMethod }.distinct()
+            }
+        }
+        val labelLookup = remember(paymentMethods) {
+            paymentMethods.associate { it.baseMethod to it.name }
+        }
         SingleChoiceSettingsDialog(
             title = "Default Payment Method",
-            options = PaymentMethod.entries,
+            options = dynamicOptions,
             selected = settings.defaultPaymentMethod,
-            labelOf = { it.label },
+            labelOf = { labelLookup[it] ?: it.label },
             onSelect = {
                 onDefaultPaymentMethodChange(it)
                 showDefaultPaymentDialog = false

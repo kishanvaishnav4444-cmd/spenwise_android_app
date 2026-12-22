@@ -154,6 +154,8 @@ data class TransactionFilter(
     val type: TransactionType? = null,
     val categoryId: Long? = null,
     val paymentMethod: PaymentMethod? = null,
+    val paymentMethodName: String? = null,
+    val bankKey: String? = null,
     val startDateMillis: Long? = null,
     val endDateExclusiveMillis: Long? = null,
     val selectedMonth: Int? = null, // 1..12
@@ -166,8 +168,21 @@ data class TransactionFilter(
         get() = type != null ||
             categoryId != null ||
             paymentMethod != null ||
+            !paymentMethodName.isNullOrBlank() ||
+            !bankKey.isNullOrBlank() ||
             startDateMillis != null ||
             endDateExclusiveMillis != null ||
+            selectedMonth != null ||
+            selectedYear != null ||
+            minAmountPaise != null ||
+            maxAmountPaise != null
+
+    val hasNonDateFilters: Boolean
+        get() = type != null ||
+            categoryId != null ||
+            paymentMethod != null ||
+            !paymentMethodName.isNullOrBlank() ||
+            !bankKey.isNullOrBlank() ||
             selectedMonth != null ||
             selectedYear != null ||
             minAmountPaise != null ||

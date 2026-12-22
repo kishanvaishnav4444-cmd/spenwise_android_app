@@ -63,6 +63,25 @@ data class IncomeExpensePoint(
     val expensePaise: Long
 )
 
+data class DayOfWeekSpendPoint(
+    val dayOfWeekValue: Int, // 1 = Mon .. 7 = Sun
+    val label: String,
+    val fullLabel: String,
+    val totalPaise: Long,
+    val averagePaise: Long,
+    val occurrences: Int,
+    val percentage: Double,
+    val isWeekend: Boolean
+)
+
+data class CumulativeBudgetPoint(
+    val label: String,
+    val fullLabel: String,
+    val cumulativeSpentPaise: Long,
+    val targetPacePaise: Long?, // null when no budget exists for the period
+    val budgetTotalPaise: Long?
+)
+
 data class HighestDaySummary(
     val date: LocalDate,
     val totalPaise: Long
@@ -168,7 +187,9 @@ data class AnalyticsSnapshot(
     val periodAnnualBudgetPaise: Long? = null,
     val budgetedMonthsInYear: Int = 0,
     val paymentMethodBreakdown: List<PaymentMethodSpendSummary> = emptyList(),
-    val budgetForecast: BudgetForecast? = null
+    val budgetForecast: BudgetForecast? = null,
+    val dayOfWeekBreakdown: List<DayOfWeekSpendPoint> = emptyList(),
+    val cumulativeSeries: List<CumulativeBudgetPoint> = emptyList()
 )
 
 object AnalyticsCalculator {
@@ -707,6 +728,20 @@ object AnalyticsCalculator {
             zoneId = zoneId
         )
 
+        val dayOfWeekPoints = buildDayOfWeekBreakdown(currentRange, expenseByDay)
+        val effectiveBudgetForPace = when (periodType) {
+            PeriodType.MONTH -> periodMonthlyBudgetPaise?.let { it + totals.incomePaise }
+            PeriodType.YEAR -> periodAnnualBudgetPaise?.let { it + totals.incomePaise }
+            else -> null
+        }
+        val cumulativePoints = buildCumulativeSeries(
+            periodType = periodType,
+            range = currentRange,
+            expenseByDay = expenseByDay,
+            budgetLimitPaise = effectiveBudgetForPace,
+            dateFormat = dateFormat
+        )
+
         return AnalyticsSnapshot(
             periodRange = currentRange,
             totals = totals,
@@ -736,7 +771,9 @@ object AnalyticsCalculator {
             periodAnnualBudgetPaise = periodAnnualBudgetPaise,
             budgetedMonthsInYear = yearOverallBudgets.size,
             paymentMethodBreakdown = paymentBreakdown,
-            budgetForecast = forecast
+            budgetForecast = forecast,
+            dayOfWeekBreakdown = dayOfWeekPoints,
+            cumulativeSeries = cumulativePoints
         )
     }
 
@@ -1053,6 +1090,123 @@ object AnalyticsCalculator {
         }
     }
 
+    private fun buildDayOfWeekBreakdown(
+        range: PeriodRange,
+        expenseByDay: Map<LocalDate, Long>
+    ): List<DayOfWeekSpendPoint> {
+        val labels = listOf(
+            1 to ("Mon" to "Monday"),
+            2 to ("Tue" to "Tuesday"),
+            3 to ("Wed" to "Wednesday"),
+            4 to ("Thu" to "Thursday"),
+            5 to ("Fri" to "Friday"),
+            6 to ("Sat" to "Saturday"),
+            7 to ("Sun" to "Sunday")
+        )
+        val totals = LongArray(8)
+        val occurrences = IntArray(8)
+        var cursor = range.startDate
+        while (!cursor.isAfter(range.endDateInclusive)) {
+            val dow = cursor.dayOfWeek.value // 1..7
+            occurrences[dow] += 1
+            totals[dow] += expenseByDay[cursor] ?: 0L
+            cursor = cursor.plusDays(1)
+        }
+        val grandTotal = totals.sum()
+        return labels.map { (dow, pair) ->
+            val sum = totals[dow]
+            val occ = occurrences[dow].coerceAtLeast(0)
+            val avg = if (occ > 0) (sum.toDouble() / occ.toDouble()).roundToLong() else 0L
+            val pct = if (grandTotal > 0L) (sum.toDouble() / grandTotal.toDouble()) * 100.0 else 0.0
+            DayOfWeekSpendPoint(
+                dayOfWeekValue = dow,
+                label = pair.first,
+                fullLabel = pair.second,
+                totalPaise = sum,
+                averagePaise = avg,
+                occurrences = occ,
+                percentage = pct,
+                isWeekend = dow >= 6
+            )
+        }
+    }
+
+    private fun buildCumulativeSeries(
+        periodType: PeriodType,
+        range: PeriodRange,
+        expenseByDay: Map<LocalDate, Long>,
+        budgetLimitPaise: Long?,
+        dateFormat: DateFormatOption
+    ): List<CumulativeBudgetPoint> {
+        var running = 0L
+        return when (periodType) {
+            PeriodType.YEAR -> {
+                val year = range.startDate.year
+                (1..12).map { month ->
+                    val sum = expenseByDay.entries
+                        .filter { it.key.year == year && it.key.monthValue == month }
+                        .sumOf { it.value }
+                    running += sum
+                    val target = budgetLimitPaise?.let {
+                        ((it.toDouble() * month.toDouble()) / 12.0).roundToLong()
+                    }
+                    CumulativeBudgetPoint(
+                        label = DateUtils.formatShortMonth(month),
+                        fullLabel = DateUtils.formatMonthYear(YearMonth.of(year, month)),
+                        cumulativeSpentPaise = running,
+                        targetPacePaise = target,
+                        budgetTotalPaise = budgetLimitPaise
+                    )
+                }
+            }
+            else -> {
+                val spanDays = (ChronoUnit.DAYS.between(range.startDate, range.endDateInclusive) + 1L)
+                    .coerceAtLeast(1L)
+                if (spanDays <= 35L) {
+                    (0L until spanDays).map { offset ->
+                        val d = range.startDate.plusDays(offset)
+                        running += expenseByDay[d] ?: 0L
+                        val target = budgetLimitPaise?.let {
+                            ((it.toDouble() * (offset + 1L).toDouble()) / spanDays.toDouble()).roundToLong()
+                        }
+                        CumulativeBudgetPoint(
+                            label = if (periodType == PeriodType.WEEK) DateUtils.formatShortWeekday(d) else d.dayOfMonth.toString(),
+                            fullLabel = DateUtils.formatLocalDate(d, dateFormat),
+                            cumulativeSpentPaise = running,
+                            targetPacePaise = target,
+                            budgetTotalPaise = budgetLimitPaise
+                        )
+                    }
+                } else {
+                    val months = buildList {
+                        var cursor = YearMonth.from(range.startDate)
+                        val endYm = YearMonth.from(range.endDateInclusive)
+                        while (!cursor.isAfter(endYm)) {
+                            add(cursor)
+                            cursor = cursor.plusMonths(1)
+                        }
+                    }
+                    months.mapIndexed { idx, ym ->
+                        val sum = expenseByDay.entries
+                            .filter { YearMonth.from(it.key) == ym }
+                            .sumOf { it.value }
+                        running += sum
+                        val target = budgetLimitPaise?.let {
+                            ((it.toDouble() * (idx + 1).toDouble()) / months.size.coerceAtLeast(1).toDouble()).roundToLong()
+                        }
+                        CumulativeBudgetPoint(
+                            label = formatCustomMonthTickLabel(ym, range),
+                            fullLabel = DateUtils.formatMonthYear(ym),
+                            cumulativeSpentPaise = running,
+                            targetPacePaise = target,
+                            budgetTotalPaise = budgetLimitPaise
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     fun filterAndSortTransactions(
         transactions: List<TransactionEntity>,
         filter: TransactionFilter,
@@ -1064,11 +1218,19 @@ object AnalyticsCalculator {
                 val matchesDesc = tx.description.contains(q, ignoreCase = true)
                 val matchesNotes = tx.notes.contains(q, ignoreCase = true)
                 val matchesTags = tx.tags.contains(q, ignoreCase = true)
-                if (!matchesDesc && !matchesNotes && !matchesTags) return@filter false
+                val matchesMethod = tx.displayPaymentMethodLabel.contains(q, ignoreCase = true)
+                val matchesBank = tx.bankName.contains(q, ignoreCase = true) || tx.bankKey.contains(q, ignoreCase = true)
+                if (!matchesDesc && !matchesNotes && !matchesTags && !matchesMethod && !matchesBank) return@filter false
             }
             if (filter.type != null && tx.type != filter.type) return@filter false
             if (filter.categoryId != null && tx.categoryId != filter.categoryId) return@filter false
             if (filter.paymentMethod != null && tx.paymentMethod != filter.paymentMethod) return@filter false
+            if (!filter.paymentMethodName.isNullOrBlank() &&
+                !tx.displayPaymentMethodLabel.equals(filter.paymentMethodName, ignoreCase = true)
+            ) return@filter false
+            if (!filter.bankKey.isNullOrBlank() &&
+                !tx.bankKey.equals(filter.bankKey, ignoreCase = true)
+            ) return@filter false
             if (filter.startDateMillis != null && tx.timestampMillis < filter.startDateMillis) return@filter false
             if (filter.endDateExclusiveMillis != null && tx.timestampMillis >= filter.endDateExclusiveMillis) return@filter false
             if (filter.selectedMonth != null || filter.selectedYear != null) {

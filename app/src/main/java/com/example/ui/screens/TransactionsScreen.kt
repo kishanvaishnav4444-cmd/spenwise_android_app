@@ -40,10 +40,13 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
@@ -86,7 +89,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.export.PdfBillData
 import com.example.data.export.PdfBillExporter
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.CustomPaymentMethodEntity
 import com.example.data.local.entity.TransactionEntity
+import com.example.data.local.entity.UserBankEntity
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.TransactionFilter
@@ -95,6 +100,7 @@ import com.example.domain.model.TransactionType
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
 import com.example.domain.util.ValidationUtils
+import com.example.ui.components.BankEmblemBadge
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.TransactionRowItem
 import com.example.ui.theme.SpendWiseTextStyles
@@ -118,6 +124,7 @@ fun TransactionsScreen(
     onClearAllFilters: () -> Unit,
     onTransactionClick: (Long) -> Unit,
     onSwipeDelete: (TransactionEntity) -> Unit,
+    onOpenTrash: () -> Unit = {},
     onAddTransactionClick: () -> Unit,
     onExportFilteredCsv: suspend () -> Pair<String, Int>,
     onBuildFilteredPdfBill: suspend () -> PdfBillData,
@@ -130,6 +137,7 @@ fun TransactionsScreen(
     var showFilterSheet by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showExportMenu by remember { mutableStateOf(false) }
+    var pendingDeleteTx by remember { mutableStateOf<TransactionEntity?>(null) }
 
     val csvExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
@@ -286,12 +294,33 @@ fun TransactionsScreen(
                 }
 
                 IconButton(
+                    onClick = onOpenTrash,
+                    modifier = Modifier.testTag("transactions_trash_button")
+                ) {
+                    BadgedBox(
+                        badge = {
+                            if (state.deletedCount > 0) {
+                                Badge {
+                                    Text(if (state.deletedCount > 99) "99+" else state.deletedCount.toString())
+                                }
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RestoreFromTrash,
+                            contentDescription = "Open Trash / Bin",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                IconButton(
                     onClick = { showFilterSheet = true },
                     modifier = Modifier.testTag("transactions_filter_button")
                 ) {
                     BadgedBox(
                         badge = {
-                            if (state.filter.hasActiveFilters) {
+                            if (state.filter.hasNonDateFilters) {
                                 Badge(containerColor = MaterialTheme.colorScheme.primary)
                             }
                         }
@@ -316,7 +345,7 @@ fun TransactionsScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .testTag("transactions_search_input"),
-            placeholder = { Text("Search description, notes, or tags") },
+            placeholder = { Text("Search description, bank, or payment method") },
             leadingIcon = {
                 Icon(
                     Icons.Rounded.Search,
@@ -341,6 +370,7 @@ fun TransactionsScreen(
             ActiveFilterChipsRow(
                 filter = state.filter,
                 categoriesById = state.categoriesById,
+                knownBanks = state.banks,
                 dateFormat = state.settings.dateFormat,
                 onUpdateFilter = onFilterChange,
                 onClearAll = onClearAllFilters
@@ -437,9 +467,10 @@ fun TransactionsScreen(
                         SwipeableTransactionCard(
                             transaction = tx,
                             category = state.categoriesById[tx.categoryId],
+                            knownBanks = state.banks,
                             dateFormat = state.settings.dateFormat,
                             onClick = { onTransactionClick(tx.id) },
-                            onSwipeDelete = { onSwipeDelete(tx) }
+                            onRequestDelete = { pendingDeleteTx = tx }
                         )
                     }
                 }
@@ -447,10 +478,36 @@ fun TransactionsScreen(
         }
     }
 
+    pendingDeleteTx?.let { tx ->
+        val label = tx.description.ifBlank { state.categoriesById[tx.categoryId]?.name ?: tx.type.label }
+        AlertDialog(
+            onDismissRequest = { pendingDeleteTx = null },
+            title = { Text("Move to Trash?") },
+            text = {
+                Text("\"$label\" (${MoneyFormatter.formatInr(tx.amountPaise)}) will be moved to Trash. You can restore it or delete it permanently from Trash.")
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        onSwipeDelete(tx)
+                        pendingDeleteTx = null
+                    },
+                    modifier = Modifier.testTag("confirm_swipe_delete_button")
+                ) { Text("Move to Trash") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteTx = null }) { Text("Cancel") }
+            }
+        )
+    }
+
     if (showFilterSheet) {
         FilterTransactionsSheet(
             initialFilter = state.filter,
             categories = state.categories,
+            paymentMethods = state.paymentMethods,
+            banks = state.banks,
             dateFormat = state.settings.dateFormat,
             onDismiss = { showFilterSheet = false },
             onApply = { updated ->
@@ -503,15 +560,17 @@ private fun DayGroupHeader(
 private fun SwipeableTransactionCard(
     transaction: TransactionEntity,
     category: CategoryEntity?,
+    knownBanks: List<UserBankEntity>,
     dateFormat: DateFormatOption,
     onClick: () -> Unit,
-    onSwipeDelete: () -> Unit
+    onRequestDelete: () -> Unit
 ) {
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             if (value == SwipeToDismissBoxValue.EndToStart) {
-                onSwipeDelete()
-                true
+                onRequestDelete()
+                // Snap card back until user confirms in the AlertDialog
+                false
             } else {
                 false
             }
@@ -562,6 +621,7 @@ private fun SwipeableTransactionCard(
                 category = category,
                 dateFormat = dateFormat,
                 showDate = false,
+                knownBanks = knownBanks,
                 onClick = onClick
             )
         }
@@ -572,6 +632,7 @@ private fun SwipeableTransactionCard(
 private fun ActiveFilterChipsRow(
     filter: TransactionFilter,
     categoriesById: Map<Long, CategoryEntity>,
+    knownBanks: List<UserBankEntity>,
     dateFormat: DateFormatOption,
     onUpdateFilter: ((TransactionFilter) -> TransactionFilter) -> Unit,
     onClearAll: () -> Unit
@@ -598,6 +659,17 @@ private fun ActiveFilterChipsRow(
         filter.paymentMethod?.let { method ->
             RemovableFilterChip(label = method.label) {
                 onUpdateFilter { it.copy(paymentMethod = null) }
+            }
+        }
+        filter.paymentMethodName?.let { methodName ->
+            RemovableFilterChip(label = methodName) {
+                onUpdateFilter { it.copy(paymentMethodName = null) }
+            }
+        }
+        filter.bankKey?.let { key ->
+            val bankLabel = knownBanks.firstOrNull { it.bankKey == key }?.shortCode ?: key.uppercase()
+            RemovableFilterChip(label = "Bank: $bankLabel") {
+                onUpdateFilter { it.copy(bankKey = null) }
             }
         }
         if (filter.startDateMillis != null || filter.endDateExclusiveMillis != null) {
@@ -631,7 +703,7 @@ private fun ActiveFilterChipsRow(
             onClick = onClearAll,
             modifier = Modifier.testTag("clear_all_filters_button")
         ) {
-            Text("Clear all")
+            Text("Reset to month")
         }
     }
 }
@@ -660,6 +732,8 @@ private fun RemovableFilterChip(
 private fun FilterTransactionsSheet(
     initialFilter: TransactionFilter,
     categories: List<CategoryEntity>,
+    paymentMethods: List<CustomPaymentMethodEntity>,
+    banks: List<UserBankEntity>,
     dateFormat: DateFormatOption,
     onDismiss: () -> Unit,
     onApply: (TransactionFilter) -> Unit
@@ -668,6 +742,8 @@ private fun FilterTransactionsSheet(
     var type by remember { mutableStateOf(initialFilter.type) }
     var categoryId by remember { mutableStateOf(initialFilter.categoryId) }
     var paymentMethod by remember { mutableStateOf(initialFilter.paymentMethod) }
+    var paymentMethodName by remember { mutableStateOf(initialFilter.paymentMethodName) }
+    var bankKey by remember { mutableStateOf(initialFilter.bankKey) }
     var startDate by remember {
         mutableStateOf(initialFilter.startDateMillis?.let { DateUtils.toLocalDate(it) })
     }
@@ -712,6 +788,8 @@ private fun FilterTransactionsSheet(
                         type = null
                         categoryId = null
                         paymentMethod = null
+                        paymentMethodName = null
+                        bankKey = null
                         startDate = null
                         endDate = null
                         selectedMonth = null
@@ -835,19 +913,56 @@ private fun FilterTransactionsSheet(
                 }
             }
 
-            // Payment Method
+            // Payment Method (dynamic from user payment methods)
+            val methodLabels = remember(paymentMethods) {
+                if (paymentMethods.isNotEmpty()) paymentMethods.map { it.name } else listOf("UPI", "Cash")
+            }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Payment Method", style = MaterialTheme.typography.labelLarge)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    PaymentMethod.entries.forEach { method ->
+                    methodLabels.forEach { methodLabel ->
+                        val isSelected = paymentMethodName?.equals(methodLabel, ignoreCase = true) == true
                         FilterChip(
-                            selected = paymentMethod == method,
-                            onClick = { paymentMethod = if (paymentMethod == method) null else method },
-                            label = { Text(method.label) }
+                            selected = isSelected,
+                            onClick = {
+                                paymentMethod = null
+                                paymentMethodName = if (isSelected) null else methodLabel
+                            },
+                            label = { Text(methodLabel) }
                         )
+                    }
+                }
+            }
+
+            // Bank Filter
+            if (banks.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Bank", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        banks.forEach { bank ->
+                            val isSelected = bankKey == bank.bankKey
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { bankKey = if (isSelected) null else bank.bankKey },
+                                leadingIcon = {
+                                    BankEmblemBadge(
+                                        bankKey = bank.bankKey,
+                                        shortCode = bank.shortCode,
+                                        primaryColorArgb = bank.primaryColorArgb,
+                                        secondaryColorArgb = bank.secondaryColorArgb,
+                                        iconKey = bank.iconKey,
+                                        size = 20.dp
+                                    )
+                                },
+                                label = { Text(bank.shortCode.ifBlank { bank.name }) }
+                            )
+                        }
                     }
                 }
             }
@@ -907,6 +1022,8 @@ private fun FilterTransactionsSheet(
                             type = type,
                             categoryId = categoryId,
                             paymentMethod = paymentMethod,
+                            paymentMethodName = paymentMethodName,
+                            bankKey = bankKey,
                             startDateMillis = startDate?.let { DateUtils.startOfDayMillis(it) },
                             endDateExclusiveMillis = endDate?.let { DateUtils.endOfDayExclusiveMillis(it) },
                             selectedMonth = selectedMonth,

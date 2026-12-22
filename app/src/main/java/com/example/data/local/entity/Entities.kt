@@ -58,8 +58,19 @@ data class TransactionEntity(
     val tags: String = "",
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis(),
-    val modeId: Long = AppModeIds.PERSONAL
-)
+    val modeId: Long = AppModeIds.PERSONAL,
+    val paymentMethodName: String = "",
+    val bankName: String = "",
+    val bankKey: String = "",
+    val isDeleted: Boolean = false,
+    val deletedAtMillis: Long? = null
+) {
+    val displayPaymentMethodLabel: String
+        get() = paymentMethodName.ifBlank { paymentMethod.label }
+
+    val displayPaymentWithBank: String
+        get() = if (bankName.isNotBlank()) "$displayPaymentMethodLabel ($bankName)" else displayPaymentMethodLabel
+}
 
 @Entity(
     tableName = "budgets",
@@ -293,4 +304,36 @@ data class ModeRecordEntity(
     val metaText: String = "",
     val notes: String = "",
     val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "custom_payment_methods",
+    indices = [Index(value = ["name"], unique = true)]
+)
+data class CustomPaymentMethodEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val name: String,
+    val iconKey: String = "payments",
+    val isBankLinked: Boolean = false,
+    val isDefault: Boolean = false,
+    val baseMethod: PaymentMethod = PaymentMethod.OTHER,
+    val sortOrder: Int = 0
+)
+
+@Entity(
+    tableName = "user_banks",
+    indices = [Index(value = ["bankKey"], unique = true)]
+)
+data class UserBankEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val bankKey: String,
+    val name: String,
+    val shortCode: String,
+    val primaryColorArgb: Long,
+    val secondaryColorArgb: Long,
+    val sector: String = "Custom",
+    val iconKey: String = "monogram",
+    val isCustom: Boolean = false,
+    val isEnabled: Boolean = true,
+    val sortOrder: Int = 0
 )

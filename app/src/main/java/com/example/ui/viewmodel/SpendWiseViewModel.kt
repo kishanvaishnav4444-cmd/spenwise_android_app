@@ -11,11 +11,13 @@ import com.example.data.local.entity.AppModeEntity
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.BusinessEntryEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.CustomPaymentMethodEntity
 import com.example.data.local.entity.LoanEntity
 import com.example.data.local.entity.LoanPaymentEntity
 import com.example.data.local.entity.ModeRecordEntity
 import com.example.data.local.entity.StockEntryEntity
 import com.example.data.local.entity.TransactionEntity
+import com.example.data.local.entity.UserBankEntity
 import com.example.data.repository.SpendWiseRepository
 import com.example.domain.analytics.AnalyticsCalculator
 import com.example.domain.analytics.AnalyticsSnapshot
@@ -43,6 +45,7 @@ import com.example.domain.model.BalanceHealth
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
 import com.example.domain.model.IconColorTheme
+import com.example.domain.model.IndianBankTemplate
 import com.example.domain.model.ModeSpecificSettings
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.PeriodType
@@ -128,6 +131,9 @@ data class TransactionsUiState(
     val filteredIncomePaise: Long = 0L,
     val categories: List<CategoryEntity> = emptyList(),
     val categoriesById: Map<Long, CategoryEntity> = emptyMap(),
+    val paymentMethods: List<CustomPaymentMethodEntity> = emptyList(),
+    val banks: List<UserBankEntity> = emptyList(),
+    val deletedCount: Int = 0,
     val settings: AppSettings = AppSettings()
 )
 
@@ -230,6 +236,21 @@ class SpendWiseViewModel(
     val transactions: StateFlow<List<TransactionEntity>> = repository.transactions
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val deletedTransactions: StateFlow<List<TransactionEntity>> = repository.deletedTransactions
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val deletedTransactionCount: StateFlow<Int> = repository.deletedTransactionCount
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    val paymentMethods: StateFlow<List<CustomPaymentMethodEntity>> = repository.paymentMethods
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val banks: StateFlow<List<UserBankEntity>> = repository.banks
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val enabledBanks: StateFlow<List<UserBankEntity>> = repository.enabledBanks
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     val budgets: StateFlow<List<BudgetEntity>> = repository.budgets
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -252,7 +273,23 @@ class SpendWiseViewModel(
     private val _budgetMonth = MutableStateFlow(YearMonth.now())
     private val _stockFilter = MutableStateFlow(StockUiFilter())
 
-    private val _transactionFilter = MutableStateFlow(TransactionFilter())
+    private var preserveNextTransactionFilter: Boolean = false
+
+    private fun currentMonthDefaultFilter(): TransactionFilter {
+        val zone = ZoneId.systemDefault()
+        val monthRange = DateUtils.getPeriodRange(
+            PeriodType.MONTH,
+            LocalDate.now(),
+            settings.value.firstDayOfWeek,
+            zone
+        )
+        return TransactionFilter(
+            startDateMillis = monthRange.startMillis,
+            endDateExclusiveMillis = monthRange.endExclusiveMillis
+        )
+    }
+
+    private val _transactionFilter = MutableStateFlow(currentMonthDefaultFilter())
     val transactionFilter: StateFlow<TransactionFilter> = _transactionFilter.asStateFlow()
 
     init {
@@ -433,12 +470,25 @@ class SpendWiseViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StockPortfolioUiState())
 
+    private val transactionsMetaInputs = combine(
+        paymentMethods,
+        banks,
+        deletedTransactionCount
+    ) { methods, userBanks, trashCount ->
+        TransactionsMetaBundle(
+            paymentMethods = methods,
+            banks = userBanks,
+            deletedCount = trashCount
+        )
+    }
+
     val transactionsState: StateFlow<TransactionsUiState> = combine(
         transactions,
         categories,
         _transactionFilter,
-        settings
-    ) { allTxs, allCats, filter, appSettings ->
+        settings,
+        transactionsMetaInputs
+    ) { allTxs, allCats, filter, appSettings, meta ->
         val zone = ZoneId.systemDefault()
         val filtered = AnalyticsCalculator.filterAndSortTransactions(allTxs, filter, zone)
         val groups = AnalyticsCalculator.groupTransactionsByDate(filtered, filter.sortOption, zone)
@@ -452,6 +502,9 @@ class SpendWiseViewModel(
             filteredIncomePaise = totals.incomePaise,
             categories = allCats,
             categoriesById = allCats.associateBy { it.id },
+            paymentMethods = meta.paymentMethods,
+            banks = meta.banks,
+            deletedCount = meta.deletedCount,
             settings = appSettings
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TransactionsUiState())
@@ -610,7 +663,8 @@ class SpendWiseViewModel(
         viewModelScope.launch {
             val target = modes.value.firstOrNull { it.id == modeId }
             repository.setActiveMode(modeId)
-            _transactionFilter.value = TransactionFilter()
+            preserveNextTransactionFilter = false
+            _transactionFilter.value = currentMonthDefaultFilter()
             _stockFilter.value = StockUiFilter()
             if (target != null) {
                 _uiEvents.emit(UiEvent.ShowSnackbar("Switched to ${target.name} Mode", tone = ToastTone.INFO))
@@ -650,7 +704,8 @@ class SpendWiseViewModel(
                 enableLowMoneyAlerts = enableLowMoneyAlerts,
                 initialSettings = initialSettings
             )
-            _transactionFilter.value = TransactionFilter()
+            preserveNextTransactionFilter = false
+            _transactionFilter.value = currentMonthDefaultFilter()
             _stockFilter.value = StockUiFilter()
             _uiEvents.emit(UiEvent.ShowSnackbar("Created $name Mode", tone = ToastTone.SUCCESS))
             onCreated()
@@ -845,8 +900,21 @@ class SpendWiseViewModel(
     }
 
     fun clearAllFilters() {
-        _transactionFilter.update {
-            TransactionFilter(searchQuery = it.searchQuery, sortOption = it.sortOption)
+        preserveNextTransactionFilter = false
+        _transactionFilter.value = currentMonthDefaultFilter()
+    }
+
+    fun onEnterTransactionsTab() {
+        if (preserveNextTransactionFilter) {
+            preserveNextTransactionFilter = false
+        } else {
+            _transactionFilter.value = currentMonthDefaultFilter()
+        }
+    }
+
+    fun onLeaveTransactionsTab() {
+        if (!preserveNextTransactionFilter) {
+            _transactionFilter.value = currentMonthDefaultFilter()
         }
     }
 
@@ -855,6 +923,7 @@ class SpendWiseViewModel(
         startMillis: Long,
         endExclusiveMillis: Long
     ) {
+        preserveNextTransactionFilter = true
         _transactionFilter.value = TransactionFilter(
             type = TransactionType.EXPENSE,
             categoryId = categoryId,
@@ -869,6 +938,7 @@ class SpendWiseViewModel(
         startMillis: Long,
         endExclusiveMillis: Long
     ) {
+        preserveNextTransactionFilter = true
         _transactionFilter.value = TransactionFilter(
             type = TransactionType.EXPENSE,
             paymentMethod = paymentMethod,
@@ -903,10 +973,10 @@ class SpendWiseViewModel(
 
     fun deleteTransactionWithUndo(entity: TransactionEntity) {
         viewModelScope.launch {
-            repository.deleteTransaction(entity)
+            repository.softDeleteTransaction(entity.id)
             _uiEvents.emit(
                 UiEvent.ShowSnackbar(
-                    message = "Transaction deleted",
+                    message = "Moved to Trash",
                     actionLabel = "Undo",
                     undoTransaction = entity,
                     tone = ToastTone.WARNING
@@ -917,7 +987,14 @@ class SpendWiseViewModel(
 
     fun undoDeleteTransaction(entity: TransactionEntity) {
         viewModelScope.launch {
-            repository.insertTransaction(entity)
+            repository.restoreTransaction(entity.id)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Transaction restored", tone = ToastTone.SUCCESS))
+        }
+    }
+
+    fun restoreTransaction(entity: TransactionEntity) {
+        viewModelScope.launch {
+            repository.restoreTransaction(entity.id)
             _uiEvents.emit(UiEvent.ShowSnackbar("Transaction restored", tone = ToastTone.SUCCESS))
         }
     }
@@ -925,8 +1002,93 @@ class SpendWiseViewModel(
     fun deleteTransactionPermanently(entity: TransactionEntity, onDeleted: () -> Unit = {}) {
         viewModelScope.launch {
             repository.deleteTransaction(entity)
-            _uiEvents.emit(UiEvent.ShowSnackbar("Transaction deleted", tone = ToastTone.INFO))
+            _uiEvents.emit(UiEvent.ShowSnackbar("Transaction permanently deleted", tone = ToastTone.INFO))
             onDeleted()
+        }
+    }
+
+    fun emptyTrash() {
+        viewModelScope.launch {
+            repository.emptyTrashForActiveMode()
+            _uiEvents.emit(UiEvent.ShowSnackbar("Trash emptied", tone = ToastTone.INFO))
+        }
+    }
+
+    // Payment Methods & Banks CRUD
+    fun addPaymentMethod(name: String, iconKey: String, isBankLinked: Boolean) {
+        viewModelScope.launch {
+            val added = repository.addPaymentMethod(name, iconKey, isBankLinked)
+            _uiEvents.emit(
+                UiEvent.ShowSnackbar(
+                    message = if (added) "Added $name" else "$name already exists",
+                    tone = if (added) ToastTone.SUCCESS else ToastTone.WARNING
+                )
+            )
+        }
+    }
+
+    fun updatePaymentMethod(
+        entity: CustomPaymentMethodEntity,
+        name: String,
+        iconKey: String,
+        isBankLinked: Boolean
+    ) {
+        viewModelScope.launch {
+            repository.updatePaymentMethod(
+                entity.copy(
+                    name = name.trim(),
+                    iconKey = iconKey,
+                    isBankLinked = isBankLinked
+                )
+            )
+            _uiEvents.emit(UiEvent.ShowSnackbar("Updated $name", tone = ToastTone.SUCCESS))
+        }
+    }
+
+    fun deleteCustomPaymentMethod(entity: CustomPaymentMethodEntity) {
+        viewModelScope.launch {
+            repository.deleteCustomPaymentMethod(entity.id)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Removed ${entity.name}", tone = ToastTone.INFO))
+        }
+    }
+
+    fun addCatalogBank(template: IndianBankTemplate) {
+        viewModelScope.launch {
+            repository.addCatalogBank(template)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Added ${template.name}", tone = ToastTone.SUCCESS))
+        }
+    }
+
+    fun addCustomBank(
+        name: String,
+        shortCode: String,
+        primaryColorArgb: Long,
+        secondaryColorArgb: Long,
+        iconKey: String
+    ) {
+        viewModelScope.launch {
+            val added = repository.addCustomBank(name, shortCode, primaryColorArgb, secondaryColorArgb, iconKey)
+            _uiEvents.emit(
+                UiEvent.ShowSnackbar(
+                    message = if (added) "Added $name" else "Could not add bank",
+                    tone = if (added) ToastTone.SUCCESS else ToastTone.WARNING
+                )
+            )
+        }
+    }
+
+    fun setBankEnabled(bank: UserBankEntity, enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setBankEnabled(bank.id, enabled)
+            val label = if (enabled) "Enabled" else "Hidden"
+            _uiEvents.emit(UiEvent.ShowSnackbar("$label ${bank.shortCode}", tone = ToastTone.INFO))
+        }
+    }
+
+    fun deleteBank(bank: UserBankEntity) {
+        viewModelScope.launch {
+            repository.deleteBank(bank)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Removed ${bank.name}", tone = ToastTone.INFO))
         }
     }
 
@@ -1259,7 +1421,8 @@ class SpendWiseViewModel(
     fun deleteAllData(onDone: () -> Unit = {}) {
         viewModelScope.launch {
             repository.deleteAllData()
-            _transactionFilter.value = TransactionFilter()
+            preserveNextTransactionFilter = false
+            _transactionFilter.value = currentMonthDefaultFilter()
             _stockFilter.value = StockUiFilter()
             _uiEvents.emit(UiEvent.ShowSnackbar("All data cleared", tone = ToastTone.WARNING))
             onDone()
@@ -1288,4 +1451,10 @@ private data class HomeLedgerBundle(
     val categories: List<CategoryEntity>,
     val budgets: List<BudgetEntity>,
     val settings: AppSettings
+)
+
+private data class TransactionsMetaBundle(
+    val paymentMethods: List<CustomPaymentMethodEntity>,
+    val banks: List<UserBankEntity>,
+    val deletedCount: Int
 )

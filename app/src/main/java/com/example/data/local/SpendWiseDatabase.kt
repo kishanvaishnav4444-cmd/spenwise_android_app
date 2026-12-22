@@ -11,20 +11,24 @@ import com.example.data.local.dao.AppModeDao
 import com.example.data.local.dao.BudgetDao
 import com.example.data.local.dao.BusinessEntryDao
 import com.example.data.local.dao.CategoryDao
+import com.example.data.local.dao.CustomPaymentMethodDao
 import com.example.data.local.dao.LoanDao
 import com.example.data.local.dao.LoanPaymentDao
 import com.example.data.local.dao.ModeRecordDao
 import com.example.data.local.dao.StockEntryDao
 import com.example.data.local.dao.TransactionDao
+import com.example.data.local.dao.UserBankDao
 import com.example.data.local.entity.AppModeEntity
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.BusinessEntryEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.CustomPaymentMethodEntity
 import com.example.data.local.entity.LoanEntity
 import com.example.data.local.entity.LoanPaymentEntity
 import com.example.data.local.entity.ModeRecordEntity
 import com.example.data.local.entity.StockEntryEntity
 import com.example.data.local.entity.TransactionEntity
+import com.example.data.local.entity.UserBankEntity
 
 @Database(
     entities = [
@@ -36,9 +40,11 @@ import com.example.data.local.entity.TransactionEntity
         LoanEntity::class,
         LoanPaymentEntity::class,
         BusinessEntryEntity::class,
-        ModeRecordEntity::class
+        ModeRecordEntity::class,
+        CustomPaymentMethodEntity::class,
+        UserBankEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(SpendWiseConverters::class)
@@ -52,6 +58,8 @@ abstract class SpendWiseDatabase : RoomDatabase() {
     abstract fun loanPaymentDao(): LoanPaymentDao
     abstract fun businessEntryDao(): BusinessEntryDao
     abstract fun modeRecordDao(): ModeRecordDao
+    abstract fun customPaymentMethodDao(): CustomPaymentMethodDao
+    abstract fun userBankDao(): UserBankDao
 
     companion object {
         private const val DATABASE_NAME = "spendwise_ledger.db"
@@ -291,6 +299,72 @@ abstract class SpendWiseDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN paymentMethodName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN bankName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN bankKey TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN isDeleted INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN deletedAtMillis INTEGER DEFAULT NULL")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS custom_payment_methods (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        iconKey TEXT NOT NULL,
+                        isBankLinked INTEGER NOT NULL,
+                        isDefault INTEGER NOT NULL,
+                        baseMethod TEXT NOT NULL,
+                        sortOrder INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_custom_payment_methods_name ON custom_payment_methods(name)"
+                )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO custom_payment_methods (name, iconKey, isBankLinked, isDefault, baseMethod, sortOrder)
+                    VALUES
+                        ('UPI', 'upi', 1, 1, 'UPI', 0),
+                        ('Cash', 'cash', 0, 1, 'CASH', 1)
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS user_banks (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        bankKey TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        shortCode TEXT NOT NULL,
+                        primaryColorArgb INTEGER NOT NULL,
+                        secondaryColorArgb INTEGER NOT NULL,
+                        sector TEXT NOT NULL,
+                        iconKey TEXT NOT NULL,
+                        isCustom INTEGER NOT NULL,
+                        isEnabled INTEGER NOT NULL,
+                        sortOrder INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_user_banks_bankKey ON user_banks(bankKey)"
+                )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO user_banks (
+                        bankKey, name, shortCode, primaryColorArgb, secondaryColorArgb, sector, iconKey, isCustom, isEnabled, sortOrder
+                    ) VALUES
+                        ('icici', 'ICICI Bank', 'ICICI', 4294147616, 4287307037, 'Private', 'monogram', 0, 1, 0),
+                        ('bob', 'Bank of Baroda', 'BoB', 4294075682, 4279908979, 'Public', 'monogram', 0, 1, 1),
+                        ('sbi', 'State Bank of India', 'SBI', 4280179368, 4278236642, 'Public', 'monogram', 0, 1, 2)
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): SpendWiseDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -298,7 +372,7 @@ abstract class SpendWiseDatabase : RoomDatabase() {
                     SpendWiseDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { instance = it }
             }

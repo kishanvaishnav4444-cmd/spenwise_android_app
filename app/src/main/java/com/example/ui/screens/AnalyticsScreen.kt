@@ -71,7 +71,10 @@ import com.example.domain.model.PaymentMethod
 import com.example.domain.model.PeriodType
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
+import com.example.ui.components.CategorySpendingBarChart
+import com.example.ui.components.CumulativeSpendVsBudgetChart
 import com.example.ui.components.CustomDateRangeDialog
+import com.example.ui.components.DayOfWeekBarChart
 import com.example.ui.components.DetailBreakdownRow
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.IncomeExpenseLineChart
@@ -420,12 +423,62 @@ fun AnalyticsScreen(
             item(key = "line_card") {
                 AnalyticsChartCard(
                     title = "Income vs Expenses",
-                    subtitle = "Tap along the timeline to compare cashflow"
+                    subtitle = "Tap legend pills to toggle series or tap the chart to inspect values"
                 ) {
                     IncomeExpenseLineChart(
                         points = snapshot.incomeVsExpenseSeries,
                         trimZeroPaise = trimZeroPaise
                     )
+                }
+            }
+
+            // Cumulative Spending vs Budget Pace Chart
+            if (snapshot.cumulativeSeries.isNotEmpty() && snapshot.totals.expensePaise > 0L) {
+                item(key = "cumulative_pace_card") {
+                    val hasBudget = snapshot.cumulativeSeries.any { it.targetPacePaise != null }
+                    AnalyticsChartCard(
+                        title = if (hasBudget) "Cumulative Spend vs Budget Pace" else "Cumulative Spending Trend",
+                        subtitle = if (hasBudget) {
+                            "Tap legend pills or timeline to compare actual spend against your budget target"
+                        } else {
+                            "Tap along the timeline to inspect running expense totals"
+                        }
+                    ) {
+                        CumulativeSpendVsBudgetChart(
+                            points = snapshot.cumulativeSeries,
+                            trimZeroPaise = trimZeroPaise
+                        )
+                    }
+                }
+            }
+
+            // Ranked Category Spending Bar Chart (with clickable legend pills)
+            if (snapshot.categoryBreakdown.isNotEmpty()) {
+                item(key = "category_bar_card") {
+                    AnalyticsChartCard(
+                        title = "Spending by Category (Bar Chart)",
+                        subtitle = "Tap any bar or legend pill to reveal exact category value, share & count"
+                    ) {
+                        CategorySpendingBarChart(
+                            categories = snapshot.categoryBreakdown,
+                            trimZeroPaise = trimZeroPaise
+                        )
+                    }
+                }
+            }
+
+            // Day-of-Week Spending Pattern Chart
+            if (snapshot.dayOfWeekBreakdown.isNotEmpty() && snapshot.totals.expensePaise > 0L) {
+                item(key = "dow_bar_card") {
+                    AnalyticsChartCard(
+                        title = "Day-of-Week Spending Pattern",
+                        subtitle = "Tap Weekdays / Weekend legend or any bar for exact total & average"
+                    ) {
+                        DayOfWeekBarChart(
+                            points = snapshot.dayOfWeekBreakdown,
+                            trimZeroPaise = trimZeroPaise
+                        )
+                    }
                 }
             }
 

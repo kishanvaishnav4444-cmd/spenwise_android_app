@@ -12,11 +12,13 @@ import com.example.data.local.entity.AppModeEntity
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.BusinessEntryEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.CustomPaymentMethodEntity
 import com.example.data.local.entity.LoanEntity
 import com.example.data.local.entity.LoanPaymentEntity
 import com.example.data.local.entity.ModeRecordEntity
 import com.example.data.local.entity.StockEntryEntity
 import com.example.data.local.entity.TransactionEntity
+import com.example.data.local.entity.UserBankEntity
 import com.example.data.preferences.SettingsDataStore
 import com.example.domain.analytics.AnalyticsCalculator
 import com.example.domain.model.AppModeIds
@@ -26,6 +28,8 @@ import com.example.domain.model.BalanceHealth
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
 import com.example.domain.model.IconColorTheme
+import com.example.domain.model.IndianBankTemplate
+import com.example.domain.model.IndianBanksCatalog
 import com.example.domain.model.ModeSpecificSettings
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.SpecializedModeType
@@ -58,6 +62,8 @@ class SpendWiseRepository(
     private val loanPaymentDao = database.loanPaymentDao()
     private val businessEntryDao = database.businessEntryDao()
     private val modeRecordDao = database.modeRecordDao()
+    private val customPaymentMethodDao = database.customPaymentMethodDao()
+    private val userBankDao = database.userBankDao()
 
     val modes: Flow<List<AppModeEntity>> = appModeDao.observeAll()
     val activeModeId: Flow<Long> = settingsDataStore.activeModeIdFlow
@@ -99,6 +105,20 @@ class SpendWiseRepository(
     val transactions: Flow<List<TransactionEntity>> = activeMode.flatMapLatest { mode ->
         transactionDao.observeForMode(mode.id)
     }
+
+    val deletedTransactions: Flow<List<TransactionEntity>> = activeMode.flatMapLatest { mode ->
+        transactionDao.observeDeletedForMode(mode.id)
+    }
+
+    val deletedTransactionCount: Flow<Int> = activeMode.flatMapLatest { mode ->
+        transactionDao.observeDeletedCountForMode(mode.id)
+    }
+
+    val paymentMethods: Flow<List<CustomPaymentMethodEntity>> = customPaymentMethodDao.observeAll()
+
+    val banks: Flow<List<UserBankEntity>> = userBankDao.observeAll()
+
+    val enabledBanks: Flow<List<UserBankEntity>> = userBankDao.observeEnabled()
 
     val budgets: Flow<List<BudgetEntity>> = activeMode.flatMapLatest { mode ->
         budgetDao.observeForMode(mode.id)
@@ -196,7 +216,51 @@ class SpendWiseRepository(
         if (categoryDao.count() == 0) {
             categoryDao.insertAll(DefaultCategories.list())
         }
+        ensureDefaultPaymentMethodsAndBanksSeeded()
         ensureDefaultModesSeeded()
+    }
+
+    suspend fun ensureDefaultPaymentMethodsAndBanksSeeded() {
+        if (customPaymentMethodDao.count() == 0) {
+            customPaymentMethodDao.insertIgnore(
+                CustomPaymentMethodEntity(
+                    name = "UPI",
+                    iconKey = "upi",
+                    isBankLinked = true,
+                    isDefault = true,
+                    baseMethod = PaymentMethod.UPI,
+                    sortOrder = 0
+                )
+            )
+            customPaymentMethodDao.insertIgnore(
+                CustomPaymentMethodEntity(
+                    name = "Cash",
+                    iconKey = "cash",
+                    isBankLinked = false,
+                    isDefault = true,
+                    baseMethod = PaymentMethod.CASH,
+                    sortOrder = 1
+                )
+            )
+        }
+        if (userBankDao.count() == 0) {
+            IndianBanksCatalog.ALL.filter { it.isDefaultEnabled }.forEachIndexed { idx, template ->
+                userBankDao.insertIgnore(
+                    UserBankEntity(
+                        bankKey = template.bankKey,
+                        name = template.name,
+                        shortCode = template.shortCode,
+                        primaryColorArgb = template.primaryColorArgb,
+                        secondaryColorArgb = template.secondaryColorArgb,
+                        sector = template.sector.label,
+                        iconKey = "monogram",
+                        isCustom = false,
+                        isEnabled = true,
+                        sortOrder = idx
+                    )
+                )
+            }
+        }
     }
 
     suspend fun ensureDefaultModesSeeded() {
@@ -416,6 +480,22 @@ class SpendWiseRepository(
         onLedgerDataChanged()
     }
 
+    suspend fun softDeleteTransaction(id: Long) {
+        transactionDao.softDeleteById(id, System.currentTimeMillis())
+        onLedgerDataChanged()
+    }
+
+    suspend fun restoreTransaction(id: Long) {
+        transactionDao.restoreById(id)
+        onLedgerDataChanged()
+    }
+
+    suspend fun emptyTrashForActiveMode() {
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        transactionDao.emptyTrashForMode(modeId)
+        onLedgerDataChanged()
+    }
+
     suspend fun deleteTransaction(transaction: TransactionEntity) {
         transactionDao.delete(transaction)
         onLedgerDataChanged()
@@ -424,6 +504,103 @@ class SpendWiseRepository(
     suspend fun deleteTransactionById(id: Long) {
         transactionDao.deleteById(id)
         onLedgerDataChanged()
+    }
+
+    // Custom Payment Methods CRUD
+    suspend fun addPaymentMethod(name: String, iconKey: String, isBankLinked: Boolean): Boolean {
+        val clean = name.trim()
+        if (clean.isEmpty()) return false
+        val count = customPaymentMethodDao.count()
+        val inferredBase = when {
+            clean.equals("UPI", ignoreCase = true) -> PaymentMethod.UPI
+            clean.equals("Cash", ignoreCase = true) -> PaymentMethod.CASH
+            clean.contains("credit", ignoreCase = true) -> PaymentMethod.CREDIT_CARD
+            clean.contains("debit", ignoreCase = true) || clean.contains("card", ignoreCase = true) -> PaymentMethod.DEBIT_CARD
+            isBankLinked -> PaymentMethod.BANK_TRANSFER
+            else -> PaymentMethod.OTHER
+        }
+        val rowId = customPaymentMethodDao.insertIgnore(
+            CustomPaymentMethodEntity(
+                name = clean,
+                iconKey = iconKey,
+                isBankLinked = isBankLinked,
+                isDefault = false,
+                baseMethod = inferredBase,
+                sortOrder = count + 1
+            )
+        )
+        return rowId > 0L
+    }
+
+    suspend fun updatePaymentMethod(method: CustomPaymentMethodEntity) {
+        customPaymentMethodDao.update(method)
+    }
+
+    suspend fun deleteCustomPaymentMethod(id: Long) {
+        customPaymentMethodDao.deleteCustomById(id)
+    }
+
+    // User Banks CRUD (Indian Catalog + Custom)
+    suspend fun addCatalogBank(template: IndianBankTemplate) {
+        val existing = userBankDao.getByKey(template.bankKey)
+        if (existing != null) {
+            userBankDao.setEnabled(existing.id, true)
+        } else {
+            val count = userBankDao.count()
+            userBankDao.insertIgnore(
+                UserBankEntity(
+                    bankKey = template.bankKey,
+                    name = template.name,
+                    shortCode = template.shortCode,
+                    primaryColorArgb = template.primaryColorArgb,
+                    secondaryColorArgb = template.secondaryColorArgb,
+                    sector = template.sector.label,
+                    iconKey = "monogram",
+                    isCustom = false,
+                    isEnabled = true,
+                    sortOrder = count + 1
+                )
+            )
+        }
+    }
+
+    suspend fun addCustomBank(
+        name: String,
+        shortCode: String,
+        primaryColorArgb: Long,
+        secondaryColorArgb: Long,
+        iconKey: String
+    ): Boolean {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return false
+        val slug = "custom_" + cleanName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "bank" } + "_" + (System.currentTimeMillis() % 100000L)
+        val cleanCode = shortCode.trim().uppercase().ifBlank {
+            cleanName.split(" ").filter { it.isNotBlank() }.take(3).joinToString("") { it.first().uppercase() }.take(4)
+        }
+        val count = userBankDao.count()
+        val id = userBankDao.insertIgnore(
+            UserBankEntity(
+                bankKey = slug,
+                name = cleanName,
+                shortCode = cleanCode,
+                primaryColorArgb = primaryColorArgb,
+                secondaryColorArgb = secondaryColorArgb,
+                sector = "Custom",
+                iconKey = iconKey,
+                isCustom = true,
+                isEnabled = true,
+                sortOrder = count + 1
+            )
+        )
+        return id > 0L
+    }
+
+    suspend fun setBankEnabled(bankId: Long, enabled: Boolean) {
+        userBankDao.setEnabled(bankId, enabled)
+    }
+
+    suspend fun deleteBank(bank: UserBankEntity) {
+        userBankDao.delete(bank)
     }
 
     // Categories

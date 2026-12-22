@@ -91,6 +91,7 @@ import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.AddEditStockEntryScreen
 import com.example.ui.screens.AddEditTransactionScreen
 import com.example.ui.screens.AnalyticsScreen
+import com.example.ui.screens.BanksManagementScreen
 import com.example.ui.screens.BudgetsScreen
 import com.example.ui.screens.BusinessModeHomeScreen
 import com.example.ui.screens.CategoriesScreen
@@ -98,6 +99,7 @@ import com.example.ui.screens.CustomModeBuilderScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LoanModeHomeScreen
 import com.example.ui.screens.ModeSwitcherSheet
+import com.example.ui.screens.PaymentMethodsScreen
 import com.example.ui.screens.RentalPropertyHomeScreen
 import com.example.ui.screens.SavingsGoalsHomeScreen
 import com.example.ui.screens.SettingsScreen
@@ -107,6 +109,7 @@ import com.example.ui.screens.StockPortfolioHomeScreen
 import com.example.ui.screens.StockTradesLedgerScreen
 import com.example.ui.screens.TransactionDetailScreen
 import com.example.ui.screens.TransactionsScreen
+import com.example.ui.screens.TrashScreen
 import com.example.ui.screens.TripTravelHomeScreen
 import com.example.ui.theme.SpendWiseThemeExtras
 import com.example.ui.viewmodel.SpendWiseViewModel
@@ -125,6 +128,9 @@ object SpendWiseRoutes {
     const val EDIT_TRANSACTION = "edit_transaction/{txId}"
     const val TRANSACTION_DETAIL = "transaction_detail/{txId}"
     const val CATEGORIES = "categories"
+    const val PAYMENT_METHODS = "payment_methods"
+    const val BANKS = "banks"
+    const val TRASH = "trash"
     const val ABOUT = "about"
     const val STOCK_ADD = "stock_add"
     const val STOCK_EDIT = "stock_edit/{entryId}"
@@ -247,7 +253,31 @@ fun SpendWiseRootApp(
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
+    val deletedTransactions by viewModel.deletedTransactions.collectAsStateWithLifecycle()
+    val deletedTransactionCount by viewModel.deletedTransactionCount.collectAsStateWithLifecycle()
+    val paymentMethods by viewModel.paymentMethods.collectAsStateWithLifecycle()
+    val banks by viewModel.banks.collectAsStateWithLifecycle()
+    val enabledBanks by viewModel.enabledBanks.collectAsStateWithLifecycle()
     val dbStats by viewModel.dbStats.collectAsStateWithLifecycle()
+
+    var previousRoute by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(currentRoute) {
+        val prev = previousRoute
+        if (prev == SpendWiseRoutes.TRANSACTIONS && currentRoute in allPrimaryTabRoutes && currentRoute != SpendWiseRoutes.TRANSACTIONS) {
+            viewModel.onLeaveTransactionsTab()
+        }
+        if (currentRoute == SpendWiseRoutes.TRANSACTIONS && prev != SpendWiseRoutes.TRANSACTIONS) {
+            val returningFromDetail = prev == SpendWiseRoutes.TRANSACTION_DETAIL ||
+                prev == SpendWiseRoutes.EDIT_TRANSACTION ||
+                prev == SpendWiseRoutes.ADD_TRANSACTION ||
+                prev == SpendWiseRoutes.ADD_INCOME ||
+                prev == SpendWiseRoutes.TRASH
+            if (!returningFromDetail) {
+                viewModel.onEnterTransactionsTab()
+            }
+        }
+        previousRoute = currentRoute
+    }
 
     LaunchedEffect(Unit) {
         viewModel.uiEvents.collect { event ->
@@ -530,6 +560,7 @@ fun SpendWiseRootApp(
                                     onClearAllFilters = viewModel::clearAllFilters,
                                     onTransactionClick = { id -> navController.navigate(SpendWiseRoutes.transactionDetail(id)) },
                                     onSwipeDelete = viewModel::deleteTransactionWithUndo,
+                                    onOpenTrash = { navController.navigate(SpendWiseRoutes.TRASH) },
                                     onAddTransactionClick = { navController.navigate(SpendWiseRoutes.ADD_TRANSACTION) },
                                     onExportFilteredCsv = { viewModel.generateCsvForCurrentFiltered(includeSummaryRow = true) },
                                     onBuildFilteredPdfBill = { viewModel.buildPdfBillForCurrentFiltered() },
@@ -622,6 +653,12 @@ fun SpendWiseRootApp(
                                 onDailyReminderConfigChange = viewModel::setDailyReminderConfig,
                                 onResetSettings = viewModel::resetSettingsToDefaults,
                                 onOpenCategories = { navController.navigate(SpendWiseRoutes.CATEGORIES) },
+                                onOpenPaymentMethods = { navController.navigate(SpendWiseRoutes.PAYMENT_METHODS) },
+                                onOpenBanks = { navController.navigate(SpendWiseRoutes.BANKS) },
+                                onOpenTrash = { navController.navigate(SpendWiseRoutes.TRASH) },
+                                paymentMethods = paymentMethods,
+                                banks = banks,
+                                deletedTransactionCount = deletedTransactionCount,
                                 onOpenAbout = { navController.navigate(SpendWiseRoutes.ABOUT) },
                                 onCountRangeMatches = { start, end, type ->
                                     viewModel.countTransactionsInRange(start, end, type)
@@ -742,11 +779,15 @@ fun SpendWiseRootApp(
                                 settings = settings,
                                 budgets = budgets,
                                 transactions = transactions,
+                                paymentMethods = paymentMethods,
+                                enabledBanks = enabledBanks,
                                 onSave = { tx ->
                                     viewModel.saveTransaction(tx) { navController.popBackStack() }
                                 },
                                 onOpenBudgets = { navigateToMainTab(SpendWiseRoutes.BUDGETS) },
                                 onManageCategories = { navController.navigate(SpendWiseRoutes.CATEGORIES) },
+                                onManagePaymentMethods = { navController.navigate(SpendWiseRoutes.PAYMENT_METHODS) },
+                                onManageBanks = { navController.navigate(SpendWiseRoutes.BANKS) },
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -759,11 +800,15 @@ fun SpendWiseRootApp(
                                 settings = settings,
                                 budgets = budgets,
                                 transactions = transactions,
+                                paymentMethods = paymentMethods,
+                                enabledBanks = enabledBanks,
                                 onSave = { tx ->
                                     viewModel.saveTransaction(tx) { navController.popBackStack() }
                                 },
                                 onOpenBudgets = { navigateToMainTab(SpendWiseRoutes.BUDGETS) },
                                 onManageCategories = { navController.navigate(SpendWiseRoutes.CATEGORIES) },
+                                onManagePaymentMethods = { navController.navigate(SpendWiseRoutes.PAYMENT_METHODS) },
+                                onManageBanks = { navController.navigate(SpendWiseRoutes.BANKS) },
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -788,16 +833,19 @@ fun SpendWiseRootApp(
                                     settings = settings,
                                     budgets = budgets,
                                     transactions = transactions,
+                                    paymentMethods = paymentMethods,
+                                    enabledBanks = enabledBanks,
                                     onSave = { tx ->
                                         viewModel.saveTransaction(tx) { navController.popBackStack() }
                                     },
                                     onDelete = { tx ->
-                                        viewModel.deleteTransactionPermanently(tx) {
-                                            navController.popBackStack(SpendWiseRoutes.TRANSACTIONS, inclusive = false)
-                                        }
+                                        viewModel.deleteTransactionWithUndo(tx)
+                                        navController.popBackStack(SpendWiseRoutes.TRANSACTIONS, inclusive = false)
                                     },
                                     onOpenBudgets = { navigateToMainTab(SpendWiseRoutes.BUDGETS) },
                                     onManageCategories = { navController.navigate(SpendWiseRoutes.CATEGORIES) },
+                                    onManagePaymentMethods = { navController.navigate(SpendWiseRoutes.PAYMENT_METHODS) },
+                                    onManageBanks = { navController.navigate(SpendWiseRoutes.BANKS) },
                                     onBack = { navController.popBackStack() }
                                 )
                             }
@@ -815,13 +863,12 @@ fun SpendWiseRootApp(
                             TransactionDetailScreen(
                                 transaction = tx,
                                 category = cat,
+                                knownBanks = banks,
                                 dateFormat = settings.dateFormat,
-                                confirmBeforeDelete = settings.confirmBeforeDelete,
                                 onEdit = { id -> navController.navigate(SpendWiseRoutes.editTransaction(id)) },
                                 onDelete = { entity ->
-                                    viewModel.deleteTransactionPermanently(entity) {
-                                        navController.popBackStack()
-                                    }
+                                    viewModel.deleteTransactionWithUndo(entity)
+                                    navController.popBackStack()
                                 },
                                 onBuildReceiptPdf = { entity -> viewModel.buildSingleTransactionBill(entity) },
                                 onShowMessage = { msg -> viewModel.showMessage(msg) },
@@ -839,6 +886,41 @@ fun SpendWiseRootApp(
                                     viewModel.reassignAndDeleteCategory(src, dst)
                                 },
                                 onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(SpendWiseRoutes.PAYMENT_METHODS) {
+                            PaymentMethodsScreen(
+                                paymentMethods = paymentMethods,
+                                onBack = { navController.popBackStack() },
+                                onAddPaymentMethod = viewModel::addPaymentMethod,
+                                onUpdatePaymentMethod = viewModel::updatePaymentMethod,
+                                onDeletePaymentMethod = viewModel::deleteCustomPaymentMethod,
+                                onManageBanks = { navController.navigate(SpendWiseRoutes.BANKS) }
+                            )
+                        }
+
+                        composable(SpendWiseRoutes.BANKS) {
+                            BanksManagementScreen(
+                                banks = banks,
+                                onBack = { navController.popBackStack() },
+                                onAddCatalogBank = viewModel::addCatalogBank,
+                                onAddCustomBank = viewModel::addCustomBank,
+                                onToggleBankEnabled = viewModel::setBankEnabled,
+                                onDeleteBank = viewModel::deleteBank
+                            )
+                        }
+
+                        composable(SpendWiseRoutes.TRASH) {
+                            TrashScreen(
+                                deletedTransactions = deletedTransactions,
+                                categoriesById = remember(categories) { categories.associateBy { it.id } },
+                                knownBanks = banks,
+                                dateFormat = settings.dateFormat,
+                                onBack = { navController.popBackStack() },
+                                onRestore = viewModel::restoreTransaction,
+                                onDeletePermanently = { entity -> viewModel.deleteTransactionPermanently(entity) },
+                                onEmptyTrash = viewModel::emptyTrash
                             )
                         }
 

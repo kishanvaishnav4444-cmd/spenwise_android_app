@@ -60,6 +60,8 @@ import com.example.domain.model.DateFormatOption
 import com.example.domain.model.TransactionType
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
+import com.example.data.local.entity.UserBankEntity
+import com.example.ui.components.BankEmblemForKey
 import com.example.ui.components.CategoryBadge
 import com.example.ui.theme.SpendWiseTextStyles
 import com.example.ui.theme.SpendWiseThemeExtras
@@ -74,8 +76,8 @@ import java.time.format.DateTimeFormatter
 fun TransactionDetailScreen(
     transaction: TransactionEntity?,
     category: CategoryEntity?,
+    knownBanks: List<UserBankEntity> = emptyList(),
     dateFormat: DateFormatOption,
-    confirmBeforeDelete: Boolean = true,
     onEdit: (Long) -> Unit,
     onDelete: (TransactionEntity) -> Unit,
     onBuildReceiptPdf: suspend (TransactionEntity) -> PdfBillData,
@@ -130,28 +132,6 @@ fun TransactionDetailScreen(
                                 Icons.Rounded.ReceiptLong,
                                 contentDescription = "Export receipt PDF",
                                 tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        IconButton(
-                            onClick = { onEdit(transaction.id) },
-                            modifier = Modifier.testTag("detail_edit_icon_button")
-                        ) {
-                            Icon(
-                                Icons.Rounded.Edit,
-                                contentDescription = "Edit transaction",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                if (confirmBeforeDelete) showDeleteConfirm = true else onDelete(transaction)
-                            },
-                            modifier = Modifier.testTag("detail_delete_icon_button")
-                        ) {
-                            Icon(
-                                Icons.Rounded.Delete,
-                                contentDescription = "Delete transaction",
-                                tint = MaterialTheme.colorScheme.error
                             )
                         }
                     }
@@ -255,7 +235,39 @@ fun TransactionDetailScreen(
                     HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
                     DetailInfoRow("Time", DateUtils.formatTime(transaction.timestampMillis))
                     HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    DetailInfoRow("Payment Method", transaction.paymentMethod.label)
+                    DetailInfoRow("Payment Method", transaction.displayPaymentMethodLabel)
+                    if (transaction.bankName.isNotBlank()) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Bank",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (transaction.bankKey.isNotBlank()) {
+                                    BankEmblemForKey(
+                                        bankKey = transaction.bankKey,
+                                        bankNameFallback = transaction.bankName,
+                                        knownBanks = knownBanks,
+                                        size = 24.dp
+                                    )
+                                }
+                                Text(
+                                    text = transaction.bankName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
 
                     val tagList = transaction.tags.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                     if (tagList.isNotEmpty()) {
@@ -314,12 +326,11 @@ fun TransactionDetailScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedButton(
-                    onClick = {
-                        if (confirmBeforeDelete) showDeleteConfirm = true else onDelete(transaction)
-                    },
+                    onClick = { showDeleteConfirm = true },
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp),
+                        .height(50.dp)
+                        .testTag("detail_delete_button"),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
@@ -344,14 +355,17 @@ fun TransactionDetailScreen(
     if (showDeleteConfirm && transaction != null) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Delete transaction?") },
-            text = { Text("This action permanently removes this transaction from SpendWise.") },
+            title = { Text("Move to Trash?") },
+            text = { Text("This transaction will be moved to Trash. You can restore it or delete it permanently from Trash.") },
             confirmButton = {
-                TextButton(onClick = {
-                    showDeleteConfirm = false
-                    onDelete(transaction)
-                }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete(transaction)
+                    },
+                    modifier = Modifier.testTag("detail_confirm_delete_button")
+                ) {
+                    Text("Move to Trash", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
