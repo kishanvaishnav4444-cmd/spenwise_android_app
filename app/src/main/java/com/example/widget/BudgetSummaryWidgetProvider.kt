@@ -28,6 +28,7 @@ import com.example.domain.model.AppModeIds
 import com.example.domain.model.AppSettings
 import com.example.domain.model.ModeSpecificSettings
 import com.example.domain.model.PeriodType
+import com.example.domain.model.SpecializedModeType
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.ThemePalette
 import com.example.domain.util.DateUtils
@@ -89,10 +90,12 @@ class BudgetSummaryWidgetProvider : AppWidgetProvider() {
                 ?: db.appModeDao().getById(AppModeIds.PERSONAL)
                 ?: AppModeEntity.defaultPersonal()
 
-            val modeFallback = if (activeMode.id == AppModeIds.STOCK_MARKET) {
+            val modeFallback = if (activeMode.specializedType == SpecializedModeType.STOCK_MARKET) {
                 ModeSpecificSettings.defaultForStockMarket()
             } else {
-                ModeSpecificSettings.fromAppSettings(baseSettings)
+                ModeSpecificSettings.defaultForType(activeMode.specializedType).let {
+                    if (activeMode.id == AppModeIds.PERSONAL) ModeSpecificSettings.fromAppSettings(baseSettings) else it
+                }
             }
             val modePrefs = activeMode.parsedSettings(modeFallback)
             val effectiveSettings: AppSettings = modePrefs.applyToAppSettings(baseSettings)

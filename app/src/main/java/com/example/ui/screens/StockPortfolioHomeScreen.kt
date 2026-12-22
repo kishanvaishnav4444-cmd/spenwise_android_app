@@ -81,7 +81,10 @@ import com.example.domain.model.DateFormatOption
 import com.example.domain.model.StockAction
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
+import com.example.ui.components.DetailBreakdownRow
 import com.example.ui.components.EmptyLedgerCard
+import com.example.ui.components.MetricDetailBottomSheet
+import com.example.ui.components.MetricDetailPayload
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SpendWiseLogoBadge
 import com.example.ui.theme.SpendWiseTextStyles
@@ -112,6 +115,9 @@ fun StockPortfolioHomeScreen(
 
     var selectedHolding by remember { mutableStateOf<StockHoldingSummary?>(null) }
     var editingCmpHolding by remember { mutableStateOf<StockHoldingSummary?>(null) }
+    var detailPayload by remember { mutableStateOf<MetricDetailPayload?>(null) }
+    fun fmtStock(p: Long, plus: Boolean = false) =
+        if (hideBalances) STOCK_MASKED_INR else MoneyFormatter.formatInr(p, showPlusSign = plus, trimZeroPaise = trimDecimals)
 
     val layoutDirection = LocalLayoutDirection.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -162,33 +168,10 @@ fun StockPortfolioHomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                        modifier = Modifier
-                            .clickable(onClick = onOpenModeSwitcher)
-                            .testTag("home_mode_switcher_pill")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Text(
-                                text = "Modes",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "Switch workspace mode",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
+                    ModeSwitcherPillButton(
+                        activeMode = state.activeMode,
+                        onClick = onOpenModeSwitcher
+                    )
                     IconButton(
                         onClick = { onToggleHideBalances(!hideBalances) },
                         modifier = Modifier.testTag("stock_toggle_privacy_button")
@@ -209,7 +192,57 @@ fun StockPortfolioHomeScreen(
                 snapshot = snapshot,
                 hideBalances = hideBalances,
                 trimDecimals = trimDecimals,
-                onAddStockClick = onAddStockClick
+                onAddStockClick = onAddStockClick,
+                onHeroClick = {
+                    detailPayload = MetricDetailPayload(
+                        title = "Portfolio Summary",
+                        highlightValue = fmtStock(snapshot.currentPortfolioValuePaise),
+                        subtitle = "${snapshot.holdings.size} holding(s) · ROI ${String.format(Locale.ENGLISH, "%+.2f%%", snapshot.overallReturnPercent)}",
+                        formula = "Net P&L = Realized + Unrealized + Dividends − Charges",
+                        rows = listOf(
+                            DetailBreakdownRow("Total Invested", fmtStock(snapshot.totalInvestedAllTimePaise)),
+                            DetailBreakdownRow("Current Value", fmtStock(snapshot.currentPortfolioValuePaise)),
+                            DetailBreakdownRow("Total Profit", fmtStock(snapshot.totalProfitPaise, plus = true), valueColor = semantic.income),
+                            DetailBreakdownRow("Total Loss", fmtStock(snapshot.totalLossPaise), valueColor = semantic.expense),
+                            DetailBreakdownRow("Dividends", fmtStock(snapshot.totalDividendPaise, plus = true), valueColor = semantic.income),
+                            DetailBreakdownRow("Charges / Brokerage", fmtStock(snapshot.totalChargesPaise), valueColor = semantic.warning)
+                        )
+                    )
+                },
+                onProfitClick = {
+                    val gainers = snapshot.holdings.filter { it.netPnlPaise > 0L }.sortedByDescending { it.netPnlPaise }
+                    detailPayload = MetricDetailPayload(
+                        title = "Gainers (${gainers.size})",
+                        highlightValue = fmtStock(snapshot.totalProfitPaise, plus = true),
+                        highlightColor = semantic.income,
+                        rows = gainers.map { h ->
+                            DetailBreakdownRow(
+                                label = h.symbol,
+                                value = fmtStock(h.netPnlPaise, plus = true),
+                                subtitle = String.format(Locale.ENGLISH, "%+.1f%% ROI · Qty %.2f", h.returnPercent, h.openQuantity),
+                                valueColor = semantic.income,
+                                onClick = { selectedHolding = h }
+                            )
+                        }
+                    )
+                },
+                onLossClick = {
+                    val losers = snapshot.holdings.filter { it.netPnlPaise < 0L }.sortedBy { it.netPnlPaise }
+                    detailPayload = MetricDetailPayload(
+                        title = "Losers (${losers.size})",
+                        highlightValue = fmtStock(snapshot.totalLossPaise),
+                        highlightColor = semantic.expense,
+                        rows = losers.map { h ->
+                            DetailBreakdownRow(
+                                label = h.symbol,
+                                value = fmtStock(h.netPnlPaise),
+                                subtitle = String.format(Locale.ENGLISH, "%.1f%% ROI · Qty %.2f", h.returnPercent, h.openQuantity),
+                                valueColor = semantic.expense,
+                                onClick = { selectedHolding = h }
+                            )
+                        }
+                    )
+                }
             )
         }
 
@@ -219,6 +252,24 @@ fun StockPortfolioHomeScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable {
+                            detailPayload = MetricDetailPayload(
+                                title = "Stop-Loss Breached",
+                                highlightValue = "${snapshot.stopLossAlerts.size} Stock${if (snapshot.stopLossAlerts.size == 1) "" else "s"}",
+                                subtitle = "Threshold: −${state.modeSettings.stopLossWarningPercent.toInt()}%",
+                                highlightColor = semantic.expense,
+                                rows = snapshot.stopLossAlerts.map { h ->
+                                    DetailBreakdownRow(
+                                        label = h.symbol,
+                                        value = fmtStock(h.netPnlPaise),
+                                        subtitle = String.format(Locale.ENGLISH, "%.1f%% ROI · Tap to inspect", h.returnPercent),
+                                        valueColor = semantic.expense,
+                                        onClick = { selectedHolding = h }
+                                    )
+                                }
+                            )
+                        }
                         .testTag("stock_stop_loss_alert_card"),
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = semantic.expenseContainer),
@@ -320,6 +371,8 @@ fun StockPortfolioHomeScreen(
             }
         }
     }
+
+    detailPayload?.let { MetricDetailBottomSheet(payload = it, onDismiss = { detailPayload = null }) }
 
     // Holding Details Bottom Sheet (shows every date, month & invested amount for that stock)
     selectedHolding?.let { holding ->
@@ -495,7 +548,10 @@ private fun StockHeroPortfolioCard(
     snapshot: StockPortfolioSnapshot,
     hideBalances: Boolean,
     trimDecimals: Boolean,
-    onAddStockClick: () -> Unit
+    onAddStockClick: () -> Unit,
+    onHeroClick: () -> Unit,
+    onProfitClick: () -> Unit,
+    onLossClick: () -> Unit
 ) {
     val semantic = SpendWiseThemeExtras.colors
     val gradient = Brush.linearGradient(
@@ -510,6 +566,7 @@ private fun StockHeroPortfolioCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(26.dp))
             .background(gradient)
+            .clickable(onClick = onHeroClick)
             .padding(20.dp)
             .testTag("stock_hero_card")
     ) {
@@ -580,13 +637,15 @@ private fun StockHeroPortfolioCard(
                     label = "Total Profit",
                     amountText = if (hideBalances) "••••" else "+${MoneyFormatter.formatInr(snapshot.totalProfitPaise, trimZeroPaise = trimDecimals)}",
                     accent = Color(0xFF6EE7B7),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    onClick = onProfitClick
                 )
                 HeroPnlMetricTile(
                     label = "Total Loss",
                     amountText = if (hideBalances) "••••" else "-${MoneyFormatter.formatInr(snapshot.totalLossPaise, trimZeroPaise = trimDecimals)}",
                     accent = Color(0xFFFCA5A5),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    onClick = onLossClick
                 )
             }
 
@@ -617,10 +676,13 @@ private fun HeroPnlMetricTile(
     label: String,
     amountText: String,
     accent: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
 ) {
     Surface(
-        modifier = modifier,
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         shape = RoundedCornerShape(16.dp),
         color = Color.White.copy(alpha = 0.13f)
     ) {

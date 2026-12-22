@@ -9,15 +9,22 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.local.dao.AppModeDao
 import com.example.data.local.dao.BudgetDao
+import com.example.data.local.dao.BusinessEntryDao
 import com.example.data.local.dao.CategoryDao
+import com.example.data.local.dao.LoanDao
+import com.example.data.local.dao.LoanPaymentDao
+import com.example.data.local.dao.ModeRecordDao
 import com.example.data.local.dao.StockEntryDao
 import com.example.data.local.dao.TransactionDao
 import com.example.data.local.entity.AppModeEntity
 import com.example.data.local.entity.BudgetEntity
+import com.example.data.local.entity.BusinessEntryEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.LoanEntity
+import com.example.data.local.entity.LoanPaymentEntity
+import com.example.data.local.entity.ModeRecordEntity
 import com.example.data.local.entity.StockEntryEntity
 import com.example.data.local.entity.TransactionEntity
-import com.example.domain.model.ModeSpecificSettings
 
 @Database(
     entities = [
@@ -25,9 +32,13 @@ import com.example.domain.model.ModeSpecificSettings
         TransactionEntity::class,
         BudgetEntity::class,
         AppModeEntity::class,
-        StockEntryEntity::class
+        StockEntryEntity::class,
+        LoanEntity::class,
+        LoanPaymentEntity::class,
+        BusinessEntryEntity::class,
+        ModeRecordEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(SpendWiseConverters::class)
@@ -37,6 +48,10 @@ abstract class SpendWiseDatabase : RoomDatabase() {
     abstract fun budgetDao(): BudgetDao
     abstract fun appModeDao(): AppModeDao
     abstract fun stockEntryDao(): StockEntryDao
+    abstract fun loanDao(): LoanDao
+    abstract fun loanPaymentDao(): LoanPaymentDao
+    abstract fun businessEntryDao(): BusinessEntryDao
+    abstract fun modeRecordDao(): ModeRecordDao
 
     companion object {
         private const val DATABASE_NAME = "spendwise_ledger.db"
@@ -46,14 +61,10 @@ abstract class SpendWiseDatabase : RoomDatabase() {
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // 1. Add modeId to categories (0 = shared across ledger modes)
                 db.execSQL("ALTER TABLE categories ADD COLUMN modeId INTEGER NOT NULL DEFAULT 0")
-
-                // 2. Add modeId to transactions (existing rows belong to Personal Mode = 1)
                 db.execSQL("ALTER TABLE transactions ADD COLUMN modeId INTEGER NOT NULL DEFAULT 1")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_transactions_modeId ON transactions(modeId)")
 
-                // 3. Migrate budgets table so unique index includes modeId
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS budgets_new (
@@ -79,7 +90,6 @@ abstract class SpendWiseDatabase : RoomDatabase() {
                         "ON budgets(modeId, year, month, categoryId)"
                 )
 
-                // 4. Create app_modes table and seed Personal (1) & Stock Market (2)
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS app_modes (
@@ -104,7 +114,7 @@ abstract class SpendWiseDatabase : RoomDatabase() {
                     """.trimIndent()
                 )
                 val now = System.currentTimeMillis()
-                val stockJson = ModeSpecificSettings.defaultForStockMarket().toJson().replace("'", "''")
+                // Only seed Personal Mode (id = 1). Stock Market is no longer auto-created.
                 db.execSQL(
                     """
                     INSERT OR IGNORE INTO app_modes (
@@ -113,12 +123,10 @@ abstract class SpendWiseDatabase : RoomDatabase() {
                         enableInvestments, enablePaymentMethods, enableNoSpendPlanner, enableLowMoneyAlerts,
                         settingsJson, isDefault, sortOrder, createdAtMillis
                     ) VALUES
-                    (1, 'Personal', 'PERSONAL', 'account_balance_wallet', 4278934854, 1, 1, 1, 1, 0, 1, 1, 1, '', 1, 0, $now),
-                    (2, 'Stock Market', 'STOCK_MARKET', 'trending_up', 4281155231, 0, 0, 0, 1, 1, 0, 0, 0, '$stockJson', 1, 1, $now)
+                    (1, 'Personal', 'PERSONAL', 'account_balance_wallet', 4278934854, 1, 1, 1, 1, 0, 1, 1, 1, '', 1, 0, $now)
                     """.trimIndent()
                 )
 
-                // 5. Create stock_entries table
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS stock_entries (
@@ -147,6 +155,142 @@ abstract class SpendWiseDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 1. Add modeType column to app_modes with exact NOT NULL default matching Room schema
+                db.execSQL("ALTER TABLE app_modes ADD COLUMN modeType TEXT NOT NULL DEFAULT 'PERSONAL'")
+
+                // 2. Infer modeType for existing non-personal modes
+                db.execSQL(
+                    """
+                    UPDATE app_modes SET modeType = CASE
+                        WHEN kind = 'STOCK_MARKET' OR (enableInvestments = 1 AND enableExpenses = 0 AND enableIncome = 0) THEN 'STOCK_MARKET'
+                        WHEN enableInvestments = 1 THEN 'HYBRID'
+                        ELSE 'PERSONAL'
+                    END
+                    WHERE id != 1
+                    """.trimIndent()
+                )
+
+                // 3. Remove legacy default Stock Market mode (id = 2) ONLY if it has zero entries.
+                // If user already recorded stocks in id = 2, preserve all data by converting it to a regular custom mode.
+                var legacyStockCount = 0L
+                db.query("SELECT COUNT(*) FROM stock_entries WHERE modeId = 2").use { cursor ->
+                    if (cursor.moveToFirst()) legacyStockCount = cursor.getLong(0)
+                }
+                if (legacyStockCount == 0L) {
+                    db.execSQL("DELETE FROM app_modes WHERE id = 2 AND isDefault = 1 AND kind = 'STOCK_MARKET'")
+                } else {
+                    db.execSQL(
+                        "UPDATE app_modes SET kind = 'CUSTOM', modeType = 'STOCK_MARKET', isDefault = 0 " +
+                            "WHERE id = 2 AND kind = 'STOCK_MARKET'"
+                    )
+                }
+
+                // 4. Create loans table
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS loans (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        modeId INTEGER NOT NULL,
+                        name TEXT NOT NULL,
+                        lenderOrBorrower TEXT NOT NULL,
+                        direction TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        principalPaise INTEGER NOT NULL,
+                        annualInterestRatePercent REAL NOT NULL,
+                        tenureMonths INTEGER NOT NULL,
+                        startDateMillis INTEGER NOT NULL,
+                        emiDayOfMonth INTEGER NOT NULL,
+                        notes TEXT NOT NULL,
+                        createdAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_loans_modeId ON loans(modeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_loans_startDateMillis ON loans(startDateMillis)")
+
+                // 5. Create loan_payments table
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS loan_payments (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        modeId INTEGER NOT NULL,
+                        loanId INTEGER NOT NULL,
+                        amountPaise INTEGER NOT NULL,
+                        isPrepayment INTEGER NOT NULL,
+                        paymentDateMillis INTEGER NOT NULL,
+                        notes TEXT NOT NULL,
+                        createdAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_loan_payments_modeId ON loan_payments(modeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_loan_payments_loanId ON loan_payments(loanId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_loan_payments_paymentDateMillis ON loan_payments(paymentDateMillis)")
+
+                // 6. Create business_entries table
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS business_entries (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        modeId INTEGER NOT NULL,
+                        kind TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        partyName TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        invoiceNumber TEXT NOT NULL,
+                        totalAmountPaise INTEGER NOT NULL,
+                        baseAmountPaise INTEGER NOT NULL,
+                        gstAmountPaise INTEGER NOT NULL,
+                        gstRatePercent REAL NOT NULL,
+                        gstInclusive INTEGER NOT NULL,
+                        isInterState INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        paidAmountPaise INTEGER NOT NULL,
+                        paymentMethod TEXT NOT NULL,
+                        dateMillis INTEGER NOT NULL,
+                        dueDateMillis INTEGER NOT NULL,
+                        notes TEXT NOT NULL,
+                        createdAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_business_entries_modeId ON business_entries(modeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_business_entries_dateMillis ON business_entries(dateMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_business_entries_kind ON business_entries(kind)")
+
+                // 7. Create mode_records table
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS mode_records (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        modeId INTEGER NOT NULL,
+                        recordType TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        partyName TEXT NOT NULL,
+                        parentId INTEGER NOT NULL,
+                        amountPaise INTEGER NOT NULL,
+                        secondaryAmountPaise INTEGER NOT NULL,
+                        tertiaryAmountPaise INTEGER NOT NULL,
+                        ratePercent REAL NOT NULL,
+                        flag INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        dateMillis INTEGER NOT NULL,
+                        targetDateMillis INTEGER NOT NULL,
+                        metaText TEXT NOT NULL,
+                        notes TEXT NOT NULL,
+                        createdAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_mode_records_modeId ON mode_records(modeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_mode_records_recordType ON mode_records(recordType)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_mode_records_dateMillis ON mode_records(dateMillis)")
+            }
+        }
+
         fun getInstance(context: Context): SpendWiseDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -154,7 +298,7 @@ abstract class SpendWiseDatabase : RoomDatabase() {
                     SpendWiseDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

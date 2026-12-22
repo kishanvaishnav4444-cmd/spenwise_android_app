@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -39,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -49,7 +51,10 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.analytics.MonthlyInvestmentSummary
 import com.example.domain.analytics.StockPeriodFilter
 import com.example.domain.util.MoneyFormatter
+import com.example.ui.components.DetailBreakdownRow
 import com.example.ui.components.EmptyLedgerCard
+import com.example.ui.components.MetricDetailBottomSheet
+import com.example.ui.components.MetricDetailPayload
 import com.example.ui.components.MonthlyInvestmentBarChart
 import com.example.ui.components.PortfolioGrowthLineChart
 import com.example.ui.components.SectorAllocationDonutChart
@@ -74,6 +79,7 @@ fun StockAnalyticsScreen(
     val trimDecimals = !state.settings.showDecimals
     val semantic = SpendWiseThemeExtras.colors
     var inspectedMonth by remember { mutableStateOf<MonthlyInvestmentSummary?>(null) }
+    var detailPayload by remember { mutableStateOf<MetricDetailPayload?>(null) }
 
     val layoutDirection = LocalLayoutDirection.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -146,19 +152,49 @@ fun StockAnalyticsScreen(
                         label = "Invested",
                         value = MoneyFormatter.formatCompactInr(snapshot.totalInvestedAllTimePaise),
                         accent = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            detailPayload = MetricDetailPayload(
+                                title = "Total Capital Invested",
+                                highlightValue = MoneyFormatter.formatInr(snapshot.totalInvestedAllTimePaise, trimZeroPaise = trimDecimals),
+                                subtitle = "${snapshot.totalTradeCount} trade(s) in ${state.periodFilter.label}",
+                                rows = snapshot.holdings.sortedByDescending { it.openInvestedPaise }.map { h ->
+                                    DetailBreakdownRow(h.symbol, MoneyFormatter.formatInr(h.openInvestedPaise, trimZeroPaise = trimDecimals), subtitle = h.sector)
+                                }
+                            )
+                        }
                     )
                     StockKpiMiniCard(
                         label = "Total Profit",
                         value = "+${MoneyFormatter.formatCompactInr(snapshot.totalProfitPaise)}",
                         accent = semantic.income,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            detailPayload = MetricDetailPayload(
+                                title = "Total Profit Breakdown",
+                                highlightValue = MoneyFormatter.formatInr(snapshot.totalProfitPaise, showPlusSign = true, trimZeroPaise = trimDecimals),
+                                highlightColor = semantic.income,
+                                rows = snapshot.holdings.filter { it.netPnlPaise > 0L }.sortedByDescending { it.netPnlPaise }.map { h ->
+                                    DetailBreakdownRow(h.symbol, MoneyFormatter.formatInr(h.netPnlPaise, showPlusSign = true, trimZeroPaise = trimDecimals), valueColor = semantic.income)
+                                }
+                            )
+                        }
                     )
                     StockKpiMiniCard(
                         label = "Total Loss",
                         value = "-${MoneyFormatter.formatCompactInr(snapshot.totalLossPaise)}",
                         accent = semantic.expense,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            detailPayload = MetricDetailPayload(
+                                title = "Total Loss Breakdown",
+                                highlightValue = MoneyFormatter.formatInr(-snapshot.totalLossPaise, trimZeroPaise = trimDecimals),
+                                highlightColor = semantic.expense,
+                                rows = snapshot.holdings.filter { it.netPnlPaise < 0L }.sortedBy { it.netPnlPaise }.map { h ->
+                                    DetailBreakdownRow(h.symbol, MoneyFormatter.formatInr(h.netPnlPaise, trimZeroPaise = trimDecimals), valueColor = semantic.expense)
+                                }
+                            )
+                        }
                     )
                 }
             }
@@ -180,20 +216,39 @@ fun StockAnalyticsScreen(
                 )
             }
 
-            // Chart 3: Profit vs Loss by Stock Diverging Bars
+            // Chart 3: Profit vs Loss by Stock Diverging Bars (clickable)
             item(key = "pnl_diverging_chart") {
                 StockPnlDivergingChart(
                     items = snapshot.pnlByStock,
-                    trimZeroPaise = trimDecimals
+                    trimZeroPaise = trimDecimals,
+                    onItemClick = { item ->
+                        detailPayload = MetricDetailPayload(
+                            title = "${item.symbol} Net P&L",
+                            highlightValue = MoneyFormatter.formatInr(item.netPnlPaise, showPlusSign = item.netPnlPaise >= 0L, trimZeroPaise = trimDecimals),
+                            subtitle = String.format(Locale.ENGLISH, "ROI %+.2f%%", item.returnPercent),
+                            highlightColor = if (item.netPnlPaise >= 0L) semantic.income else semantic.expense
+                        )
+                    }
                 )
             }
 
-            // Chart 4: Sector Allocation Donut Chart
+            // Chart 4: Sector Allocation Donut Chart (clickable)
             item(key = "sector_donut_chart") {
                 SectorAllocationDonutChart(
                     sectors = snapshot.sectorAllocations,
                     totalValuePaise = snapshot.currentPortfolioValuePaise,
-                    trimZeroPaise = trimDecimals
+                    trimZeroPaise = trimDecimals,
+                    onSectorClick = { sector ->
+                        val stocksInSector = snapshot.holdings.filter { it.sector == sector.sector }
+                        detailPayload = MetricDetailPayload(
+                            title = "${sector.sector} Allocation",
+                            highlightValue = MoneyFormatter.formatInr(sector.valuePaise, trimZeroPaise = trimDecimals),
+                            subtitle = String.format(Locale.ENGLISH, "%.1f%% of portfolio", sector.percentage),
+                            rows = stocksInSector.map { h ->
+                                DetailBreakdownRow(h.symbol, MoneyFormatter.formatInr(h.currentValuePaise, trimZeroPaise = trimDecimals), subtitle = String.format(Locale.ENGLISH, "ROI %+.1f%%", h.returnPercent))
+                            }
+                        )
+                    }
                 )
             }
 
@@ -358,6 +413,8 @@ fun StockAnalyticsScreen(
             }
         }
     }
+
+    detailPayload?.let { MetricDetailBottomSheet(payload = it, onDismiss = { detailPayload = null }) }
 }
 
 @Composable
@@ -365,10 +422,13 @@ private fun StockKpiMiniCard(
     label: String,
     value: String,
     accent: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
 ) {
     Card(
-        modifier = modifier,
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
@@ -400,8 +460,11 @@ private fun InsightTile(
     valueColor: Color,
     modifier: Modifier = Modifier
 ) {
+    var showDetail by remember { mutableStateOf(false) }
     Surface(
-        modifier = modifier,
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { showDetail = true },
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
     ) {
@@ -431,5 +494,16 @@ private fun InsightTile(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+    if (showDetail) {
+        MetricDetailBottomSheet(
+            payload = MetricDetailPayload(
+                title = title,
+                highlightValue = value,
+                subtitle = subtitle,
+                highlightColor = valueColor
+            ),
+            onDismiss = { showDetail = false }
+        )
     }
 }

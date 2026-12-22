@@ -85,22 +85,29 @@ import androidx.navigation.navArgument
 import com.example.data.local.entity.AppModeEntity
 import com.example.data.local.entity.StockEntryEntity
 import com.example.data.local.entity.TransactionEntity
+import com.example.domain.model.SpecializedModeType
 import com.example.domain.model.TransactionType
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.AddEditStockEntryScreen
 import com.example.ui.screens.AddEditTransactionScreen
 import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.BudgetsScreen
+import com.example.ui.screens.BusinessModeHomeScreen
 import com.example.ui.screens.CategoriesScreen
 import com.example.ui.screens.CustomModeBuilderScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LoanModeHomeScreen
 import com.example.ui.screens.ModeSwitcherSheet
+import com.example.ui.screens.RentalPropertyHomeScreen
+import com.example.ui.screens.SavingsGoalsHomeScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SplitBillHomeScreen
 import com.example.ui.screens.StockAnalyticsScreen
 import com.example.ui.screens.StockPortfolioHomeScreen
 import com.example.ui.screens.StockTradesLedgerScreen
 import com.example.ui.screens.TransactionDetailScreen
 import com.example.ui.screens.TransactionsScreen
+import com.example.ui.screens.TripTravelHomeScreen
 import com.example.ui.theme.SpendWiseThemeExtras
 import com.example.ui.viewmodel.SpendWiseViewModel
 import com.example.ui.viewmodel.ToastTone
@@ -154,6 +161,13 @@ private fun buildTabsForMode(mode: AppModeEntity): List<MainNavTab> {
             }
             add(MainNavTab(SpendWiseRoutes.SETTINGS, "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings))
         }
+    }
+
+    if (mode.isSpecializedNonLedger) {
+        return listOf(
+            MainNavTab(SpendWiseRoutes.HOME, mode.specializedType.shortLabel, Icons.Rounded.Home, Icons.Outlined.Home),
+            MainNavTab(SpendWiseRoutes.SETTINGS, "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
+        )
     }
 
     return buildList {
@@ -226,6 +240,9 @@ fun SpendWiseRootApp(
     val analyticsState by viewModel.analyticsState.collectAsStateWithLifecycle()
     val budgetsState by viewModel.budgetsState.collectAsStateWithLifecycle()
     val stockState by viewModel.stockState.collectAsStateWithLifecycle()
+    val loanModeState by viewModel.loanModeState.collectAsStateWithLifecycle()
+    val businessModeState by viewModel.businessModeState.collectAsStateWithLifecycle()
+    val specializedState by viewModel.specializedState.collectAsStateWithLifecycle()
     val budgets by viewModel.budgets.collectAsStateWithLifecycle()
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -352,7 +369,10 @@ fun SpendWiseRootApp(
                 }
             },
             floatingActionButton = {
-                if (isMainTab && currentRoute != SpendWiseRoutes.SETTINGS) {
+                val showGlobalFab = isMainTab &&
+                    currentRoute != SpendWiseRoutes.SETTINGS &&
+                    (!activeMode.isSpecializedNonLedger || activeMode.isStockFocused)
+                if (showGlobalFab) {
                     val isStockFab = activeMode.isStockFocused || (!activeMode.hasLedgerFeatures && activeMode.enableInvestments)
                     FloatingActionButton(
                         onClick = {
@@ -418,8 +438,8 @@ fun SpendWiseRootApp(
                         exitTransition = { fadeOut(animationSpec = tween(140)) }
                     ) {
                         composable(SpendWiseRoutes.HOME) {
-                            if (activeMode.isStockFocused) {
-                                StockPortfolioHomeScreen(
+                            when (activeMode.specializedType) {
+                                SpecializedModeType.STOCK_MARKET -> StockPortfolioHomeScreen(
                                     state = stockState,
                                     onOpenModeSwitcher = { showModeSwitcher = true },
                                     onToggleHideBalances = viewModel::setHideBalances,
@@ -429,8 +449,51 @@ fun SpendWiseRootApp(
                                     onSeeAllTrades = { navigateToMainTab(SpendWiseRoutes.TRANSACTIONS) },
                                     bottomContentPadding = tabBottomContentPadding
                                 )
-                            } else {
-                                HomeScreen(
+                                SpecializedModeType.LOAN_TRACKER -> LoanModeHomeScreen(
+                                    state = loanModeState,
+                                    onOpenModeSwitcher = { showModeSwitcher = true },
+                                    onSaveLoan = viewModel::saveLoan,
+                                    onDeleteLoan = viewModel::deleteLoan,
+                                    onSavePayment = viewModel::saveLoanPayment,
+                                    onDeletePayment = viewModel::deleteLoanPayment,
+                                    bottomContentPadding = tabBottomContentPadding + 16.dp
+                                )
+                                SpecializedModeType.BUSINESS -> BusinessModeHomeScreen(
+                                    state = businessModeState,
+                                    onOpenModeSwitcher = { showModeSwitcher = true },
+                                    onSaveEntry = viewModel::saveBusinessEntry,
+                                    onDeleteEntry = viewModel::deleteBusinessEntry,
+                                    bottomContentPadding = tabBottomContentPadding + 16.dp
+                                )
+                                SpecializedModeType.SAVINGS_GOALS -> SavingsGoalsHomeScreen(
+                                    state = specializedState,
+                                    onOpenModeSwitcher = { showModeSwitcher = true },
+                                    onSaveRecord = viewModel::saveModeRecord,
+                                    onDeleteRecord = viewModel::deleteModeRecord,
+                                    bottomContentPadding = tabBottomContentPadding + 16.dp
+                                )
+                                SpecializedModeType.TRIP_TRAVEL -> TripTravelHomeScreen(
+                                    state = specializedState,
+                                    onOpenModeSwitcher = { showModeSwitcher = true },
+                                    onSaveRecord = viewModel::saveModeRecord,
+                                    onDeleteRecord = viewModel::deleteModeRecord,
+                                    bottomContentPadding = tabBottomContentPadding + 16.dp
+                                )
+                                SpecializedModeType.SPLIT_BILL -> SplitBillHomeScreen(
+                                    state = specializedState,
+                                    onOpenModeSwitcher = { showModeSwitcher = true },
+                                    onSaveRecord = viewModel::saveModeRecord,
+                                    onDeleteRecord = viewModel::deleteModeRecord,
+                                    bottomContentPadding = tabBottomContentPadding + 16.dp
+                                )
+                                SpecializedModeType.RENTAL_PROPERTY -> RentalPropertyHomeScreen(
+                                    state = specializedState,
+                                    onOpenModeSwitcher = { showModeSwitcher = true },
+                                    onSaveRecord = viewModel::saveModeRecord,
+                                    onDeleteRecord = viewModel::deleteModeRecord,
+                                    bottomContentPadding = tabBottomContentPadding + 16.dp
+                                )
+                                SpecializedModeType.PERSONAL, SpecializedModeType.HYBRID -> HomeScreen(
                                     state = homeState,
                                     onOpenModeSwitcher = { showModeSwitcher = true },
                                     onToggleHideBalances = viewModel::setHideBalances,
@@ -550,6 +613,12 @@ fun SpendWiseRootApp(
                                 onStockTargetReturnChange = viewModel::setStockTargetReturnPercent,
                                 onStockStopLossChange = viewModel::setStockStopLossWarningPercent,
                                 onStockShowUnrealizedChange = viewModel::setStockShowUnrealizedInTotals,
+                                onLoanDefaultsChange = viewModel::setLoanDefaults,
+                                onBusinessSettingsChange = viewModel::setBusinessSettings,
+                                onSavingsReturnChange = viewModel::setSavingsExpectedReturn,
+                                onTripSettingsChange = viewModel::setTripSettings,
+                                onSplitMembersChange = viewModel::setSplitDefaultMembers,
+                                onRentalTargetsChange = viewModel::setRentalTargets,
                                 onDailyReminderConfigChange = viewModel::setDailyReminderConfig,
                                 onResetSettings = viewModel::resetSettingsToDefaults,
                                 onOpenCategories = { navController.navigate(SpendWiseRoutes.CATEGORIES) },
@@ -618,11 +687,12 @@ fun SpendWiseRootApp(
                         composable(SpendWiseRoutes.CUSTOM_MODE_CREATE) {
                             CustomModeBuilderScreen(
                                 existingMode = null,
-                                onCreateMode = { name, iconKey, colorArgb, exp, inc, bdg, ana, inv, pay, nospend, alerts, initPrefs ->
+                                onCreateMode = { name, iconKey, colorArgb, modeType, exp, inc, bdg, ana, inv, pay, nospend, alerts, initPrefs ->
                                     viewModel.createCustomMode(
                                         name = name,
                                         iconKey = iconKey,
                                         colorArgb = colorArgb,
+                                        modeType = modeType,
                                         enableExpenses = exp,
                                         enableIncome = inc,
                                         enableBudgets = bdg,
@@ -656,7 +726,7 @@ fun SpendWiseRootApp(
                             if (targetMode != null) {
                                 CustomModeBuilderScreen(
                                     existingMode = targetMode,
-                                    onCreateMode = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                                    onCreateMode = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
                                     onUpdateMode = { updated ->
                                         viewModel.updateCustomMode(updated) { navController.popBackStack() }
                                     },
@@ -787,7 +857,15 @@ fun SpendWiseRootApp(
             ModeSwitcherSheet(
                 modes = modes,
                 activeModeId = activeMode.id,
-                onSelectMode = { modeId -> viewModel.selectMode(modeId) },
+                onSelectMode = { modeId ->
+                    viewModel.selectMode(modeId)
+                    navController.navigate(SpendWiseRoutes.HOME) {
+                        popUpTo(navController.graph.findStartDestination().id) {
+                            inclusive = false
+                        }
+                        launchSingleTop = true
+                    }
+                },
                 onCreateCustomMode = { navController.navigate(SpendWiseRoutes.CUSTOM_MODE_CREATE) },
                 onEditCustomMode = { modeId -> navController.navigate(SpendWiseRoutes.editCustomMode(modeId)) },
                 onDeleteCustomMode = { mode -> viewModel.deleteCustomMode(mode) },

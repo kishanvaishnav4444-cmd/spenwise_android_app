@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -55,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -70,8 +72,11 @@ import com.example.domain.model.PeriodType
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
 import com.example.ui.components.CustomDateRangeDialog
+import com.example.ui.components.DetailBreakdownRow
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.IncomeExpenseLineChart
+import com.example.ui.components.MetricDetailBottomSheet
+import com.example.ui.components.MetricDetailPayload
 import com.example.ui.components.MonthlyBudgetPlannerCard
 import com.example.ui.components.PaymentMethodBreakdownCard
 import com.example.ui.components.PeriodSwitcherBar
@@ -103,6 +108,7 @@ fun AnalyticsScreen(
     val trimZeroPaise = !state.settings.showDecimals
     var showCustomRangeDialog by remember { mutableStateOf(false) }
     var selectedPaymentSummary by remember { mutableStateOf<PaymentMethodSpendSummary?>(null) }
+    var detailPayload by remember { mutableStateOf<MetricDetailPayload?>(null) }
 
     val layoutDirection = LocalLayoutDirection.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -204,19 +210,56 @@ fun AnalyticsScreen(
                             label = fundsLabel,
                             amount = formatTileInr(effectiveBudget, trimZeroPaise),
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                detailPayload = MetricDetailPayload(
+                                    title = fundsLabel,
+                                    highlightValue = MoneyFormatter.formatInr(effectiveBudget, trimZeroPaise = trimZeroPaise),
+                                    subtitle = snapshot.periodRange.label,
+                                    formula = "Available = Monthly Budget + Income",
+                                    rows = listOf(
+                                        DetailBreakdownRow("Monthly Budget", MoneyFormatter.formatInr(monthlyBudget, trimZeroPaise = trimZeroPaise)),
+                                        DetailBreakdownRow("Month Income", MoneyFormatter.formatInr(snapshot.totals.incomePaise, showPlusSign = true, trimZeroPaise = trimZeroPaise), valueColor = semantic.income)
+                                    )
+                                )
+                            }
                         )
                         CompactTotalTile(
                             label = "Total Spent",
                             amount = formatTileInr(snapshot.totals.expensePaise, trimZeroPaise),
                             color = semantic.expense,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                detailPayload = MetricDetailPayload(
+                                    title = "Total Spent (${snapshot.periodRange.label})",
+                                    highlightValue = MoneyFormatter.formatInr(snapshot.totals.expensePaise, trimZeroPaise = trimZeroPaise),
+                                    subtitle = "${snapshot.expenseTransactionCount} expenses · ${snapshot.activeSpendingDays} active days",
+                                    highlightColor = semantic.expense,
+                                    rows = listOf(
+                                        DetailBreakdownRow("Daily Average", MoneyFormatter.formatInr(snapshot.averageDailySpendPaise, trimZeroPaise = trimZeroPaise)),
+                                        DetailBreakdownRow("Avg Per Active Day", MoneyFormatter.formatInr(snapshot.activeDayAverageSpendPaise, trimZeroPaise = trimZeroPaise)),
+                                        DetailBreakdownRow("Avg Per Expense", MoneyFormatter.formatInr(snapshot.averageTransactionPaise, trimZeroPaise = trimZeroPaise))
+                                    )
+                                )
+                            }
                         )
                         CompactTotalTile(
                             label = if (budgetLeft >= 0L) "Budget Left" else "Over Budget",
                             amount = formatTileInr(abs(budgetLeft), trimZeroPaise),
                             color = if (budgetLeft >= 0L) semantic.income else semantic.expense,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                detailPayload = MetricDetailPayload(
+                                    title = if (budgetLeft >= 0L) "Budget Left" else "Over Budget",
+                                    highlightValue = MoneyFormatter.formatInr(abs(budgetLeft), trimZeroPaise = trimZeroPaise),
+                                    formula = "Budget Left = (Budget + Income) − Spent",
+                                    highlightColor = if (budgetLeft >= 0L) semantic.income else semantic.expense,
+                                    rows = listOf(
+                                        DetailBreakdownRow("Available Funds", MoneyFormatter.formatInr(effectiveBudget, trimZeroPaise = trimZeroPaise)),
+                                        DetailBreakdownRow("Total Spent", MoneyFormatter.formatInr(snapshot.totals.expensePaise, trimZeroPaise = trimZeroPaise), valueColor = semantic.expense)
+                                    )
+                                )
+                            }
                         )
                     } else if (showYearBudgetStrip) {
                         val effectiveBudget = annualBudget!! + snapshot.totals.incomePaise
@@ -227,38 +270,110 @@ fun AnalyticsScreen(
                             label = fundsLabel,
                             amount = formatTileInr(effectiveBudget, trimZeroPaise),
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                detailPayload = MetricDetailPayload(
+                                    title = fundsLabel,
+                                    highlightValue = MoneyFormatter.formatInr(effectiveBudget, trimZeroPaise = trimZeroPaise),
+                                    subtitle = "${snapshot.budgetedMonthsInYear} budgeted month(s)",
+                                    formula = "Available = Sum of Monthly Budgets + Year Income",
+                                    rows = listOf(
+                                        DetailBreakdownRow("Annual Budget", MoneyFormatter.formatInr(annualBudget, trimZeroPaise = trimZeroPaise)),
+                                        DetailBreakdownRow("Year Income", MoneyFormatter.formatInr(snapshot.totals.incomePaise, showPlusSign = true, trimZeroPaise = trimZeroPaise), valueColor = semantic.income)
+                                    )
+                                )
+                            }
                         )
                         CompactTotalTile(
                             label = "Total Spent",
                             amount = formatTileInr(snapshot.totals.expensePaise, trimZeroPaise),
                             color = semantic.expense,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                detailPayload = MetricDetailPayload(
+                                    title = "Yearly Spend (${snapshot.periodRange.label})",
+                                    highlightValue = MoneyFormatter.formatInr(snapshot.totals.expensePaise, trimZeroPaise = trimZeroPaise),
+                                    subtitle = "${snapshot.daysInReferenceYear}-day year · ${snapshot.activeMonthsInYear} active months",
+                                    highlightColor = semantic.expense,
+                                    rows = listOf(
+                                        DetailBreakdownRow("Calendar Month Avg", MoneyFormatter.formatInr(snapshot.averageMonthlySpendPaise, trimZeroPaise = trimZeroPaise)),
+                                        DetailBreakdownRow("Active Month Avg", MoneyFormatter.formatInr(snapshot.activeMonthAverageSpendPaise, trimZeroPaise = trimZeroPaise)),
+                                        DetailBreakdownRow("Projected Full Year", MoneyFormatter.formatInr(snapshot.projectedYearSpendPaise, trimZeroPaise = trimZeroPaise))
+                                    )
+                                )
+                            }
                         )
                         CompactTotalTile(
                             label = if (budgetLeft >= 0L) "Budget Left" else "Over Budget",
                             amount = formatTileInr(abs(budgetLeft), trimZeroPaise),
                             color = if (budgetLeft >= 0L) semantic.income else semantic.expense,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                detailPayload = MetricDetailPayload(
+                                    title = if (budgetLeft >= 0L) "Yearly Budget Left" else "Over Yearly Budget",
+                                    highlightValue = MoneyFormatter.formatInr(abs(budgetLeft), trimZeroPaise = trimZeroPaise),
+                                    formula = "Left = (Annual Budget + Income) − Yearly Spend",
+                                    highlightColor = if (budgetLeft >= 0L) semantic.income else semantic.expense,
+                                    rows = listOf(
+                                        DetailBreakdownRow("Available", MoneyFormatter.formatInr(effectiveBudget, trimZeroPaise = trimZeroPaise)),
+                                        DetailBreakdownRow("Spent", MoneyFormatter.formatInr(snapshot.totals.expensePaise, trimZeroPaise = trimZeroPaise), valueColor = semantic.expense)
+                                    )
+                                )
+                            }
                         )
                     } else {
                         CompactTotalTile(
                             label = "Total Income",
                             amount = formatTileInr(snapshot.totals.incomePaise, trimZeroPaise),
                             color = semantic.income,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                detailPayload = MetricDetailPayload(
+                                    title = "Total Income (${snapshot.periodRange.label})",
+                                    highlightValue = MoneyFormatter.formatInr(snapshot.totals.incomePaise, showPlusSign = true, trimZeroPaise = trimZeroPaise),
+                                    highlightColor = semantic.income,
+                                    rows = listOf(
+                                        DetailBreakdownRow("Total Expenses", MoneyFormatter.formatInr(snapshot.totals.expensePaise, trimZeroPaise = trimZeroPaise), valueColor = semantic.expense),
+                                        DetailBreakdownRow("Net Savings", MoneyFormatter.formatInr(snapshot.totals.savingsPaise, showPlusSign = snapshot.totals.savingsPaise >= 0L, trimZeroPaise = trimZeroPaise))
+                                    )
+                                )
+                            }
                         )
                         CompactTotalTile(
                             label = "Total Spent",
                             amount = formatTileInr(snapshot.totals.expensePaise, trimZeroPaise),
                             color = semantic.expense,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                detailPayload = MetricDetailPayload(
+                                    title = "Total Spent (${snapshot.periodRange.label})",
+                                    highlightValue = MoneyFormatter.formatInr(snapshot.totals.expensePaise, trimZeroPaise = trimZeroPaise),
+                                    highlightColor = semantic.expense,
+                                    rows = listOf(
+                                        DetailBreakdownRow("Daily Average", MoneyFormatter.formatInr(snapshot.averageDailySpendPaise, trimZeroPaise = trimZeroPaise)),
+                                        DetailBreakdownRow("Active Days", "${snapshot.activeSpendingDays}/${snapshot.totalPeriodDays} days"),
+                                        DetailBreakdownRow("Avg Per Expense", MoneyFormatter.formatInr(snapshot.averageTransactionPaise, trimZeroPaise = trimZeroPaise))
+                                    )
+                                )
+                            }
                         )
                         CompactTotalTile(
                             label = if (snapshot.totals.savingsPaise >= 0L) "Net Savings" else "Net Deficit",
                             amount = formatTileInr(abs(snapshot.totals.savingsPaise), trimZeroPaise),
                             color = if (snapshot.totals.savingsPaise >= 0L) semantic.income else semantic.expense,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                detailPayload = MetricDetailPayload(
+                                    title = if (snapshot.totals.savingsPaise >= 0L) "Net Savings" else "Net Deficit",
+                                    highlightValue = MoneyFormatter.formatInr(abs(snapshot.totals.savingsPaise), trimZeroPaise = trimZeroPaise),
+                                    formula = "Net = Total Income − Total Expenses",
+                                    highlightColor = if (snapshot.totals.savingsPaise >= 0L) semantic.income else semantic.expense,
+                                    rows = listOf(
+                                        DetailBreakdownRow("Income", MoneyFormatter.formatInr(snapshot.totals.incomePaise, trimZeroPaise = trimZeroPaise), valueColor = semantic.income),
+                                        DetailBreakdownRow("Expenses", MoneyFormatter.formatInr(snapshot.totals.expensePaise, trimZeroPaise = trimZeroPaise), valueColor = semantic.expense)
+                                    )
+                                )
+                            }
                         )
                     }
                 }
@@ -831,6 +946,8 @@ fun AnalyticsScreen(
             }
         }
     }
+
+    detailPayload?.let { MetricDetailBottomSheet(payload = it, onDismiss = { detailPayload = null }) }
 }
 
 private fun formatTileInr(paise: Long, trimZeroPaise: Boolean): String {
@@ -846,10 +963,13 @@ private fun CompactTotalTile(
     label: String,
     amount: String,
     color: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
 ) {
     Card(
-        modifier = modifier,
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -915,11 +1035,17 @@ private fun InsightMetricCard(
     value: String,
     detail: String,
     valueColor: Color = MaterialTheme.colorScheme.onSurface,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
 ) {
     val semantic = SpendWiseThemeExtras.colors
+    var showLocalDetail by remember { mutableStateOf(false) }
     Card(
-        modifier = modifier,
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable {
+                if (onClick != null) onClick() else showLocalDetail = true
+            },
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -958,5 +1084,16 @@ private fun InsightMetricCard(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+    if (showLocalDetail) {
+        MetricDetailBottomSheet(
+            payload = MetricDetailPayload(
+                title = title,
+                highlightValue = value,
+                subtitle = detail,
+                highlightColor = valueColor
+            ),
+            onDismiss = { showLocalDetail = false }
+        )
     }
 }

@@ -9,7 +9,11 @@ import com.example.data.export.PdfBillData
 import com.example.data.export.ValidatedBackupData
 import com.example.data.local.entity.AppModeEntity
 import com.example.data.local.entity.BudgetEntity
+import com.example.data.local.entity.BusinessEntryEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.LoanEntity
+import com.example.data.local.entity.LoanPaymentEntity
+import com.example.data.local.entity.ModeRecordEntity
 import com.example.data.local.entity.StockEntryEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.data.repository.SpendWiseRepository
@@ -17,11 +21,23 @@ import com.example.domain.analytics.AnalyticsCalculator
 import com.example.domain.analytics.AnalyticsSnapshot
 import com.example.domain.analytics.BudgetAlertState
 import com.example.domain.analytics.BudgetProgress
+import com.example.domain.analytics.BusinessFinanceCalculator
+import com.example.domain.analytics.BusinessFinanceSnapshot
+import com.example.domain.analytics.LoanCalculator
+import com.example.domain.analytics.LoanPortfolioSnapshot
+import com.example.domain.analytics.RentalPortfolioSnapshot
+import com.example.domain.analytics.RentalPropertyCalculator
+import com.example.domain.analytics.SavingsGoalCalculator
+import com.example.domain.analytics.SavingsGoalsSnapshot
+import com.example.domain.analytics.SplitBillCalculator
+import com.example.domain.analytics.SplitBillSnapshot
 import com.example.domain.analytics.StockDayGroup
 import com.example.domain.analytics.StockPeriodFilter
 import com.example.domain.analytics.StockPortfolioCalculator
 import com.example.domain.analytics.StockPortfolioSnapshot
 import com.example.domain.analytics.TransactionDayGroup
+import com.example.domain.analytics.TravelBudgetCalculator
+import com.example.domain.analytics.TravelBudgetSnapshot
 import com.example.domain.model.AppSettings
 import com.example.domain.model.BalanceHealth
 import com.example.domain.model.DateFormatOption
@@ -30,6 +46,7 @@ import com.example.domain.model.IconColorTheme
 import com.example.domain.model.ModeSpecificSettings
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.PeriodType
+import com.example.domain.model.SpecializedModeType
 import com.example.domain.model.StockAction
 import com.example.domain.model.StockExchange
 import com.example.domain.model.TextColorTheme
@@ -137,7 +154,7 @@ data class AnalyticsUiState(
 )
 
 data class StockPortfolioUiState(
-    val activeMode: AppModeEntity = AppModeEntity.defaultStockMarket(),
+    val activeMode: AppModeEntity = AppModeEntity.defaultPersonal(),
     val periodFilter: StockPeriodFilter = StockPeriodFilter.ALL_TIME,
     val searchQuery: String = "",
     val actionFilter: StockAction? = null,
@@ -147,6 +164,30 @@ data class StockPortfolioUiState(
     val filteredTradeCount: Int = 0,
     val totalTradeCount: Int = 0,
     val modeSettings: ModeSpecificSettings = ModeSpecificSettings.defaultForStockMarket(),
+    val settings: AppSettings = AppSettings()
+)
+
+data class LoanModeUiState(
+    val activeMode: AppModeEntity = AppModeEntity.defaultPersonal(),
+    val snapshot: LoanPortfolioSnapshot = LoanPortfolioSnapshot(),
+    val modeSettings: ModeSpecificSettings = ModeSpecificSettings(),
+    val settings: AppSettings = AppSettings()
+)
+
+data class BusinessModeUiState(
+    val activeMode: AppModeEntity = AppModeEntity.defaultPersonal(),
+    val snapshot: BusinessFinanceSnapshot = BusinessFinanceSnapshot(),
+    val modeSettings: ModeSpecificSettings = ModeSpecificSettings(),
+    val settings: AppSettings = AppSettings()
+)
+
+data class SpecializedRecordsUiState(
+    val activeMode: AppModeEntity = AppModeEntity.defaultPersonal(),
+    val goalsSnapshot: SavingsGoalsSnapshot = SavingsGoalsSnapshot(),
+    val travelSnapshot: TravelBudgetSnapshot = TravelBudgetSnapshot(),
+    val splitSnapshot: SplitBillSnapshot = SplitBillSnapshot(),
+    val rentalSnapshot: RentalPortfolioSnapshot = RentalPortfolioSnapshot(),
+    val modeSettings: ModeSpecificSettings = ModeSpecificSettings(),
     val settings: AppSettings = AppSettings()
 )
 
@@ -174,7 +215,7 @@ class SpendWiseViewModel(
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5_000),
-            listOf(AppModeEntity.defaultPersonal(), AppModeEntity.defaultStockMarket())
+            listOf(AppModeEntity.defaultPersonal())
         )
 
     val activeMode: StateFlow<AppModeEntity> = repository.activeMode
@@ -193,6 +234,18 @@ class SpendWiseViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val stockEntries: StateFlow<List<StockEntryEntity>> = repository.stockEntries
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val loans: StateFlow<List<LoanEntity>> = repository.loans
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val loanPayments: StateFlow<List<LoanPaymentEntity>> = repository.loanPayments
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val businessEntries: StateFlow<List<BusinessEntryEntity>> = repository.businessEntries
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val modeRecords: StateFlow<List<ModeRecordEntity>> = repository.modeRecords
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _analyticsPeriod = MutableStateFlow(PeriodSelection())
@@ -497,6 +550,61 @@ class SpendWiseViewModel(
         DatabaseStats(txs.size, cats.size, bdgs.size, stocks.size)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DatabaseStats())
 
+    val loanModeState: StateFlow<LoanModeUiState> = combine(
+        loans,
+        loanPayments,
+        activeMode,
+        activeModeSettings,
+        settings
+    ) { allLoans, allPays, mode, modePrefs, appSettings ->
+        LoanModeUiState(
+            activeMode = mode,
+            snapshot = LoanCalculator.computePortfolio(allLoans, allPays),
+            modeSettings = modePrefs,
+            settings = appSettings
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LoanModeUiState())
+
+    val businessModeState: StateFlow<BusinessModeUiState> = combine(
+        businessEntries,
+        activeMode,
+        activeModeSettings,
+        settings
+    ) { entries, mode, modePrefs, appSettings ->
+        BusinessModeUiState(
+            activeMode = mode,
+            snapshot = BusinessFinanceCalculator.compute(entries),
+            modeSettings = modePrefs,
+            settings = appSettings
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BusinessModeUiState())
+
+    val specializedState: StateFlow<SpecializedRecordsUiState> = combine(
+        modeRecords,
+        activeMode,
+        activeModeSettings,
+        settings
+    ) { records, mode, modePrefs, appSettings ->
+        val defaultMembers = modePrefs.splitDefaultMembers
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        SpecializedRecordsUiState(
+            activeMode = mode,
+            goalsSnapshot = SavingsGoalCalculator.compute(records, modePrefs.defaultExpectedReturnPercent),
+            travelSnapshot = TravelBudgetCalculator.compute(
+                records = records,
+                budgetPaise = modePrefs.tripBudgetPaise,
+                currencyCode = modePrefs.tripCurrencyCode,
+                exchangeRate = modePrefs.tripExchangeRate
+            ),
+            splitSnapshot = SplitBillCalculator.compute(records, defaultMembers),
+            rentalSnapshot = RentalPropertyCalculator.compute(records),
+            modeSettings = modePrefs,
+            settings = appSettings
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SpecializedRecordsUiState())
+
     // Mode management
     fun selectMode(modeId: Long) {
         viewModelScope.launch {
@@ -514,6 +622,7 @@ class SpendWiseViewModel(
         name: String,
         iconKey: String,
         colorArgb: Long,
+        modeType: SpecializedModeType,
         enableExpenses: Boolean,
         enableIncome: Boolean,
         enableBudgets: Boolean,
@@ -530,6 +639,7 @@ class SpendWiseViewModel(
                 name = name,
                 iconKey = iconKey,
                 colorArgb = colorArgb,
+                modeType = modeType,
                 enableExpenses = enableExpenses,
                 enableIncome = enableIncome,
                 enableBudgets = enableBudgets,
@@ -606,6 +716,67 @@ class SpendWiseViewModel(
             repository.deleteStockEntry(entry)
             _uiEvents.emit(UiEvent.ShowSnackbar("Removed ${entry.symbol} entry", tone = ToastTone.INFO))
             onDeleted()
+        }
+    }
+
+    // Loans & Payments CRUD
+    fun saveLoan(loan: LoanEntity) {
+        viewModelScope.launch {
+            if (loan.id == 0L) repository.insertLoan(loan) else repository.updateLoan(loan)
+            _uiEvents.emit(UiEvent.ShowSnackbar(if (loan.id == 0L) "Loan added" else "Loan updated"))
+        }
+    }
+
+    fun deleteLoan(loan: LoanEntity) {
+        viewModelScope.launch {
+            repository.deleteLoan(loan)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Loan deleted", tone = ToastTone.INFO))
+        }
+    }
+
+    fun saveLoanPayment(payment: LoanPaymentEntity) {
+        viewModelScope.launch {
+            repository.insertLoanPayment(payment)
+            _uiEvents.emit(
+                UiEvent.ShowSnackbar(if (payment.isPrepayment) "Prepayment recorded" else "EMI payment recorded")
+            )
+        }
+    }
+
+    fun deleteLoanPayment(payment: LoanPaymentEntity) {
+        viewModelScope.launch {
+            repository.deleteLoanPayment(payment)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Payment removed", tone = ToastTone.INFO))
+        }
+    }
+
+    // Business & GST Entries CRUD
+    fun saveBusinessEntry(entry: BusinessEntryEntity) {
+        viewModelScope.launch {
+            if (entry.id == 0L) repository.insertBusinessEntry(entry) else repository.updateBusinessEntry(entry)
+            _uiEvents.emit(UiEvent.ShowSnackbar(if (entry.id == 0L) "Entry saved" else "Entry updated"))
+        }
+    }
+
+    fun deleteBusinessEntry(entry: BusinessEntryEntity) {
+        viewModelScope.launch {
+            repository.deleteBusinessEntry(entry)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Entry deleted", tone = ToastTone.INFO))
+        }
+    }
+
+    // Specialized Mode Records CRUD
+    fun saveModeRecord(record: ModeRecordEntity, label: String = "Record") {
+        viewModelScope.launch {
+            if (record.id == 0L) repository.insertModeRecord(record) else repository.updateModeRecord(record)
+            _uiEvents.emit(UiEvent.ShowSnackbar(if (record.id == 0L) "$label added" else "$label updated"))
+        }
+    }
+
+    fun deleteModeRecord(record: ModeRecordEntity, label: String = "Record") {
+        viewModelScope.launch {
+            repository.deleteModeRecord(record)
+            _uiEvents.emit(UiEvent.ShowSnackbar("$label deleted", tone = ToastTone.INFO))
         }
     }
 
@@ -938,6 +1109,54 @@ class SpendWiseViewModel(
 
     fun setStockShowUnrealizedInTotals(enabled: Boolean) {
         viewModelScope.launch { repository.setStockShowUnrealizedInTotals(enabled) }
+    }
+
+    // Specialized per-mode settings
+    fun setLoanDefaults(ratePercent: Double, tenureMonths: Int) {
+        viewModelScope.launch {
+            repository.setLoanDefaults(ratePercent, tenureMonths)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Loan defaults updated"))
+        }
+    }
+
+    fun setBusinessSettings(
+        businessName: String? = null,
+        gstEnabled: Boolean? = null,
+        gstInterState: Boolean? = null,
+        defaultGstRatePercent: Double? = null
+    ) {
+        viewModelScope.launch {
+            repository.setBusinessSettings(businessName, gstEnabled, gstInterState, defaultGstRatePercent)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Business settings updated"))
+        }
+    }
+
+    fun setSavingsExpectedReturn(percent: Double) {
+        viewModelScope.launch {
+            repository.setSavingsExpectedReturn(percent)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Default return set to ${String.format("%.1f", percent)}%"))
+        }
+    }
+
+    fun setTripSettings(currencyCode: String? = null, exchangeRate: Double? = null, budgetPaise: Long? = null) {
+        viewModelScope.launch {
+            repository.setTripSettings(currencyCode, exchangeRate, budgetPaise)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Trip settings updated"))
+        }
+    }
+
+    fun setSplitDefaultMembers(membersCsv: String) {
+        viewModelScope.launch {
+            repository.setSplitDefaultMembers(membersCsv)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Default group members saved"))
+        }
+    }
+
+    fun setRentalTargets(capRatePercent: Double, cashOnCashPercent: Double) {
+        viewModelScope.launch {
+            repository.setRentalTargets(capRatePercent, cashOnCashPercent)
+            _uiEvents.emit(UiEvent.ShowSnackbar("Rental targets updated"))
+        }
     }
 
     fun setDailyReminderConfig(enabled: Boolean, count: Int, times: List<String>) {

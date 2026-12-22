@@ -6,8 +6,13 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.domain.model.AppModeIds
 import com.example.domain.model.AppModeKind
+import com.example.domain.model.BusinessEntryKind
+import com.example.domain.model.BusinessPaymentStatus
+import com.example.domain.model.LoanCategory
+import com.example.domain.model.LoanDirection
 import com.example.domain.model.ModeSpecificSettings
 import com.example.domain.model.PaymentMethod
+import com.example.domain.model.SpecializedModeType
 import com.example.domain.model.StockAction
 import com.example.domain.model.TransactionType
 
@@ -94,15 +99,37 @@ data class AppModeEntity(
     val settingsJson: String = "",
     val isDefault: Boolean = false,
     val sortOrder: Int = 0,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val modeType: String = SpecializedModeType.PERSONAL.name
 ) {
+    val specializedType: SpecializedModeType
+        get() = runCatching { SpecializedModeType.valueOf(modeType) }.getOrElse {
+            when {
+                kind == AppModeKind.STOCK_MARKET || (enableInvestments && !enableExpenses && !enableIncome) ->
+                    SpecializedModeType.STOCK_MARKET
+                enableInvestments -> SpecializedModeType.HYBRID
+                else -> SpecializedModeType.PERSONAL
+            }
+        }
+
     val isStockFocused: Boolean
-        get() = kind == AppModeKind.STOCK_MARKET || (enableInvestments && !enableExpenses && !enableIncome)
+        get() = specializedType == SpecializedModeType.STOCK_MARKET
+
+    val isSpecializedNonLedger: Boolean
+        get() = specializedType in setOf(
+            SpecializedModeType.LOAN_TRACKER,
+            SpecializedModeType.BUSINESS,
+            SpecializedModeType.STOCK_MARKET,
+            SpecializedModeType.SAVINGS_GOALS,
+            SpecializedModeType.TRIP_TRAVEL,
+            SpecializedModeType.SPLIT_BILL,
+            SpecializedModeType.RENTAL_PROPERTY
+        )
 
     val hasLedgerFeatures: Boolean
-        get() = enableExpenses || enableIncome
+        get() = (enableExpenses || enableIncome) && !isSpecializedNonLedger
 
-    fun parsedSettings(fallback: ModeSpecificSettings = ModeSpecificSettings()): ModeSpecificSettings =
+    fun parsedSettings(fallback: ModeSpecificSettings = ModeSpecificSettings.defaultForType(specializedType)): ModeSpecificSettings =
         ModeSpecificSettings.fromJson(settingsJson, fallback)
 
     companion object {
@@ -122,26 +149,8 @@ data class AppModeEntity(
             enableLowMoneyAlerts = true,
             settingsJson = settingsJson,
             isDefault = true,
-            sortOrder = 0
-        )
-
-        fun defaultStockMarket(): AppModeEntity = AppModeEntity(
-            id = AppModeIds.STOCK_MARKET,
-            name = "Stock Market",
-            kind = AppModeKind.STOCK_MARKET,
-            iconKey = "trending_up",
-            colorArgb = 0xFF2D3E9F,
-            enableExpenses = false,
-            enableIncome = false,
-            enableBudgets = false,
-            enableAnalytics = true,
-            enableInvestments = true,
-            enablePaymentMethods = false,
-            enableNoSpendPlanner = false,
-            enableLowMoneyAlerts = false,
-            settingsJson = ModeSpecificSettings.defaultForStockMarket().toJson(),
-            isDefault = true,
-            sortOrder = 1
+            sortOrder = 0,
+            modeType = SpecializedModeType.PERSONAL.name
         )
     }
 }
@@ -156,24 +165,132 @@ data class AppModeEntity(
 )
 data class StockEntryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
-    val modeId: Long = AppModeIds.STOCK_MARKET,
+    val modeId: Long = AppModeIds.PERSONAL,
     val symbol: String,
     val companyName: String = "",
     val sector: String = "Other",
     val exchange: String = "NSE",
     val action: StockAction = StockAction.BUY,
     val quantity: Double = 1.0,
-    /** Unit execution price in paise (buy price for BUY, sell price for SELL, dividend per share or total for DIVIDEND). */
     val buyPricePaise: Long = 0L,
-    /** Latest manually updated market price per share in paise (CMP) for unrealized P&L tracking. */
     val currentPricePaise: Long = 0L,
-    /** Total capital deployed (BUY) or gross sale value (SELL) or dividend received (DIVIDEND) in paise. */
     val investedAmountPaise: Long = 0L,
-    /** Brokerage, STT, and statutory charges in paise. */
     val chargesPaise: Long = 0L,
-    /** Exact realized P&L in paise for SELL trades (positive = profit, negative = loss) or dividend payout for DIVIDEND. */
     val realizedPnlPaise: Long = 0L,
     val tradeDateMillis: Long = System.currentTimeMillis(),
+    val notes: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "loans",
+    indices = [
+        Index(value = ["modeId"]),
+        Index(value = ["startDateMillis"])
+    ]
+)
+data class LoanEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val modeId: Long,
+    val name: String,
+    val lenderOrBorrower: String = "",
+    val direction: LoanDirection = LoanDirection.TAKEN,
+    val category: LoanCategory = LoanCategory.PERSONAL,
+    val principalPaise: Long,
+    val annualInterestRatePercent: Double,
+    val tenureMonths: Int,
+    val startDateMillis: Long,
+    val emiDayOfMonth: Int = 5,
+    val notes: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "loan_payments",
+    indices = [
+        Index(value = ["modeId"]),
+        Index(value = ["loanId"]),
+        Index(value = ["paymentDateMillis"])
+    ]
+)
+data class LoanPaymentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val modeId: Long,
+    val loanId: Long,
+    val amountPaise: Long,
+    val isPrepayment: Boolean = false,
+    val paymentDateMillis: Long,
+    val notes: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "business_entries",
+    indices = [
+        Index(value = ["modeId"]),
+        Index(value = ["dateMillis"]),
+        Index(value = ["kind"])
+    ]
+)
+data class BusinessEntryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val modeId: Long,
+    val kind: BusinessEntryKind = BusinessEntryKind.SALE,
+    val title: String,
+    val partyName: String = "",
+    val category: String = "General",
+    val invoiceNumber: String = "",
+    /** Gross total amount (including GST if GST is applied) in paise. */
+    val totalAmountPaise: Long,
+    /** Taxable base value before GST in paise. */
+    val baseAmountPaise: Long,
+    /** Total GST amount in paise (split equally into CGST+SGST for intra-state, or full IGST for inter-state). */
+    val gstAmountPaise: Long = 0L,
+    val gstRatePercent: Double = 0.0,
+    val gstInclusive: Boolean = false,
+    val isInterState: Boolean = false,
+    val status: BusinessPaymentStatus = BusinessPaymentStatus.PAID,
+    val paidAmountPaise: Long = 0L,
+    val paymentMethod: PaymentMethod = PaymentMethod.UPI,
+    val dateMillis: Long,
+    val dueDateMillis: Long = 0L,
+    val notes: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+/**
+ * Cleanly stores domain records for Savings Goals, Trip & Travel, Split Bill, and Rental Property modes.
+ * recordType values:
+ *  - "GOAL" / "GOAL_CONTRIB"
+ *  - "TRIP_EXPENSE"
+ *  - "SPLIT_EXPENSE"
+ *  - "RENTAL_PROPERTY" / "RENTAL_ENTRY"
+ */
+@Entity(
+    tableName = "mode_records",
+    indices = [
+        Index(value = ["modeId"]),
+        Index(value = ["recordType"]),
+        Index(value = ["dateMillis"])
+    ]
+)
+data class ModeRecordEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val modeId: Long,
+    val recordType: String,
+    val title: String,
+    val category: String = "General",
+    val partyName: String = "",
+    val parentId: Long = 0L,
+    val amountPaise: Long = 0L,
+    val secondaryAmountPaise: Long = 0L,
+    val tertiaryAmountPaise: Long = 0L,
+    val ratePercent: Double = 0.0,
+    val flag: Boolean = false,
+    val status: String = "",
+    val dateMillis: Long = System.currentTimeMillis(),
+    val targetDateMillis: Long = 0L,
+    val metaText: String = "",
     val notes: String = "",
     val createdAtMillis: Long = System.currentTimeMillis()
 )

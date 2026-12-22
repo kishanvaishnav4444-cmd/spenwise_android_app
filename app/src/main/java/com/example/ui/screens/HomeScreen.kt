@@ -50,6 +50,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,11 +74,15 @@ import com.example.domain.analytics.StockPortfolioSnapshot
 import com.example.domain.model.AppModeKind
 import com.example.domain.model.BalanceHealth
 import com.example.domain.model.BalanceStatus
+import com.example.domain.model.TransactionType
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
 import com.example.ui.components.CategoryBadge
 import com.example.ui.components.CategoryDonutChart
+import com.example.ui.components.DetailBreakdownRow
 import com.example.ui.components.EmptyLedgerCard
+import com.example.ui.components.MetricDetailBottomSheet
+import com.example.ui.components.MetricDetailPayload
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SpendWiseLogoBadge
 import com.example.ui.components.TransactionRowItem
@@ -102,10 +110,16 @@ fun HomeScreen(
 ) {
     val analytics = state.analytics
     val periodLabel = analytics?.periodRange?.label ?: ""
-    val todayLabel = DateUtils.formatLocalDate(LocalDate.now(), state.settings.dateFormat)
+    val today = LocalDate.now()
+    val todayLabel = DateUtils.formatLocalDate(today, state.settings.dateFormat)
     val hideBalances = state.settings.hideBalances
     val trimDecimals = !state.settings.showDecimals
     val mode = state.activeMode
+    val semantic = SpendWiseThemeExtras.colors
+    var detailPayload by remember { mutableStateOf<MetricDetailPayload?>(null) }
+
+    fun fmtHome(paise: Long, plus: Boolean = false): String =
+        if (hideBalances) MASKED_INR else MoneyFormatter.formatInr(paise, showPlusSign = plus, trimZeroPaise = trimDecimals)
 
     val layoutDirection = LocalLayoutDirection.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -172,35 +186,10 @@ fun HomeScreen(
                             tint = SpendWiseThemeExtras.colors.iconAccent
                         )
                     }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(onClick = onOpenModeSwitcher)
-                            .testTag("home_mode_switcher_pill")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Text(
-                                text = mode.name,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "Switch mode",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
+                    ModeSwitcherPillButton(
+                        activeMode = mode,
+                        onClick = onOpenModeSwitcher
+                    )
                 }
             }
         }
@@ -217,7 +206,96 @@ fun HomeScreen(
                     showLowMoneyBadges = mode.enableLowMoneyAlerts,
                     hideBalances = hideBalances,
                     trimDecimals = trimDecimals,
-                    onOpenBudgets = onOpenBudgets
+                    onOpenBudgets = onOpenBudgets,
+                    onHeroClick = {
+                        val bh = state.balanceHealth
+                        detailPayload = MetricDetailPayload(
+                            title = if (bh.hasMonthlyBudget) "Remaining Monthly Budget" else "Monthly Balance",
+                            highlightValue = fmtHome(bh.availableBalancePaise),
+                            subtitle = "$periodLabel · Live formula breakdown",
+                            formula = if (bh.hasMonthlyBudget) "Budget + Month Income − Month Expenses" else "Month Income − Month Expenses",
+                            rows = listOf(
+                                DetailBreakdownRow("Monthly Budget", fmtHome(bh.monthlyBudgetPaise)),
+                                DetailBreakdownRow("Month Income Added", fmtHome(bh.totalIncomePaise, plus = true), valueColor = semantic.income),
+                                DetailBreakdownRow("Month Expenses", fmtHome(bh.totalExpensePaise), valueColor = semantic.expense),
+                                DetailBreakdownRow("Today's Spend", fmtHome(state.todaySpendPaise)),
+                                DetailBreakdownRow("Daily Average", fmtHome(analytics.averageDailySpendPaise), subtitle = "Across ${analytics.elapsedDays}/${analytics.totalPeriodDays} days"),
+                                DetailBreakdownRow(
+                                    label = "Status",
+                                    value = bh.status.name.lowercase().replaceFirstChar { it.uppercase() },
+                                    subtitle = "Low money threshold: ${fmtHome(bh.lowBalanceThresholdPaise)}",
+                                    onClick = if (mode.enableBudgets) onOpenBudgets else null
+                                )
+                            )
+                        )
+                    },
+                    onIncomeClick = {
+                        val incomeTxs = state.recentTransactions.filter { it.type == TransactionType.INCOME }
+                        detailPayload = MetricDetailPayload(
+                            title = "Month Income ($periodLabel)",
+                            highlightValue = fmtHome(analytics.totals.incomePaise, plus = true),
+                            subtitle = "Total income recorded this month",
+                            highlightColor = semantic.income,
+                            rows = if (incomeTxs.isEmpty()) {
+                                listOf(DetailBreakdownRow("View all transactions", "Open Ledger", onClick = onSeeAllTransactions))
+                            } else {
+                                incomeTxs.map { tx ->
+                                    DetailBreakdownRow(
+                                        label = tx.description.ifBlank { state.categoriesById[tx.categoryId]?.name ?: "Income" },
+                                        value = fmtHome(tx.amountPaise, plus = true),
+                                        subtitle = DateUtils.formatDate(tx.timestampMillis, state.settings.dateFormat),
+                                        valueColor = semantic.income,
+                                        onClick = { onTransactionClick(tx.id) }
+                                    )
+                                }
+                            }
+                        )
+                    },
+                    onExpenseClick = {
+                        val expTxs = state.recentTransactions.filter { it.type == TransactionType.EXPENSE }
+                        detailPayload = MetricDetailPayload(
+                            title = "Month Expenses ($periodLabel)",
+                            highlightValue = fmtHome(analytics.totals.expensePaise),
+                            subtitle = "${analytics.expenseTransactionCount} expense${if (analytics.expenseTransactionCount == 1) "" else "s"} this month",
+                            highlightColor = semantic.expense,
+                            rows = if (expTxs.isEmpty()) {
+                                listOf(DetailBreakdownRow("View all transactions", "Open Ledger", onClick = onSeeAllTransactions))
+                            } else {
+                                expTxs.map { tx ->
+                                    DetailBreakdownRow(
+                                        label = tx.description.ifBlank { state.categoriesById[tx.categoryId]?.name ?: "Expense" },
+                                        value = fmtHome(tx.amountPaise),
+                                        subtitle = DateUtils.formatDate(tx.timestampMillis, state.settings.dateFormat),
+                                        valueColor = semantic.expense,
+                                        onClick = { onTransactionClick(tx.id) }
+                                    )
+                                }
+                            }
+                        )
+                    },
+                    onTodayClick = {
+                        val todayStart = DateUtils.startOfDayMillis(today)
+                        val todayEnd = DateUtils.endOfDayExclusiveMillis(today)
+                        val todayTxs = state.recentTransactions.filter { it.timestampMillis in todayStart until todayEnd }
+                        detailPayload = MetricDetailPayload(
+                            title = "Today's Activity ($todayLabel)",
+                            highlightValue = fmtHome(state.todaySpendPaise),
+                            subtitle = "Total spent today",
+                            rows = if (todayTxs.isEmpty()) {
+                                listOf(DetailBreakdownRow("No recent entries today", "Open Ledger", onClick = onSeeAllTransactions))
+                            } else {
+                                todayTxs.map { tx ->
+                                    DetailBreakdownRow(
+                                        label = tx.description.ifBlank { state.categoriesById[tx.categoryId]?.name ?: tx.type.name },
+                                        value = fmtHome(tx.amountPaise),
+                                        subtitle = DateUtils.formatTime(tx.timestampMillis),
+                                        valueColor = if (tx.type == TransactionType.INCOME) semantic.income else semantic.expense,
+                                        onClick = { onTransactionClick(tx.id) }
+                                    )
+                                }
+                            }
+                        )
+                    }
                 )
             }
         }
@@ -225,11 +303,25 @@ fun HomeScreen(
         // Hybrid Custom Mode Investment Snapshot Card
         if (mode.enableInvestments && state.stockSummary != null) {
             item(key = "hybrid_investments_card") {
+                val stockSnap = state.stockSummary
                 HybridInvestmentsCard(
-                    summary = state.stockSummary,
+                    summary = stockSnap,
                     hideBalances = hideBalances,
                     trimDecimals = trimDecimals,
-                    onAddStockClick = onAddStockClick
+                    onAddStockClick = onAddStockClick,
+                    onCardClick = {
+                        detailPayload = MetricDetailPayload(
+                            title = "Investments Snapshot",
+                            highlightValue = fmtHome(stockSnap.currentPortfolioValuePaise),
+                            subtitle = "${stockSnap.holdings.size} holding(s) · ${stockSnap.totalTradeCount} trade(s)",
+                            rows = listOf(
+                                DetailBreakdownRow("Total Invested", fmtHome(stockSnap.totalInvestedAllTimePaise)),
+                                DetailBreakdownRow("Total Profit", fmtHome(stockSnap.totalProfitPaise, plus = true), valueColor = semantic.income),
+                                DetailBreakdownRow("Total Loss", fmtHome(stockSnap.totalLossPaise), valueColor = semantic.expense),
+                                DetailBreakdownRow("Net P&L", fmtHome(stockSnap.netPnlPaise, plus = stockSnap.netPnlPaise >= 0L), valueColor = if (stockSnap.netPnlPaise >= 0L) semantic.income else semantic.expense)
+                            )
+                        )
+                    }
                 )
             }
         }
@@ -358,6 +450,8 @@ fun HomeScreen(
             }
         }
     }
+
+    detailPayload?.let { MetricDetailBottomSheet(payload = it, onDismiss = { detailPayload = null }) }
 }
 
 @Composable
@@ -365,12 +459,15 @@ private fun HybridInvestmentsCard(
     summary: StockPortfolioSnapshot,
     hideBalances: Boolean,
     trimDecimals: Boolean,
-    onAddStockClick: () -> Unit
+    onAddStockClick: () -> Unit,
+    onCardClick: () -> Unit
 ) {
     val semantic = SpendWiseThemeExtras.colors
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onCardClick)
             .testTag("hybrid_investments_card"),
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -699,7 +796,11 @@ private fun HeroSummaryCard(
     showLowMoneyBadges: Boolean,
     hideBalances: Boolean,
     trimDecimals: Boolean,
-    onOpenBudgets: () -> Unit
+    onOpenBudgets: () -> Unit,
+    onHeroClick: () -> Unit,
+    onIncomeClick: () -> Unit,
+    onExpenseClick: () -> Unit,
+    onTodayClick: () -> Unit
 ) {
     val semantic = SpendWiseThemeExtras.colors
     val gradient = Brush.linearGradient(
@@ -733,6 +834,7 @@ private fun HeroSummaryCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(26.dp))
             .background(gradient)
+            .clickable(onClick = onHeroClick)
             .padding(20.dp)
             .testTag("home_hero_summary_card")
     ) {
@@ -840,7 +942,13 @@ private fun HeroSummaryCard(
                     .padding(14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onIncomeClick)
+                        .padding(4.dp)
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
@@ -876,7 +984,13 @@ private fun HeroSummaryCard(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onExpenseClick)
+                        .padding(4.dp)
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
@@ -919,7 +1033,7 @@ private fun HeroSummaryCard(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color.Black.copy(alpha = 0.16f))
-                    .then(if (showBudgetControls) Modifier.clickable(onClick = onOpenBudgets) else Modifier)
+                    .clickable(onClick = onTodayClick)
                     .padding(horizontal = 12.dp, vertical = 9.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically

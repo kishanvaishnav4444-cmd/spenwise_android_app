@@ -488,6 +488,7 @@ fun PortfolioGrowthLineChart(
 fun StockPnlDivergingChart(
     items: List<StockPnlBarItem>,
     trimZeroPaise: Boolean,
+    onItemClick: ((StockPnlBarItem) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val semantic = SpendWiseThemeExtras.colors
@@ -534,7 +535,13 @@ fun StockPnlDivergingChart(
                     val sign = if (isProfit) "+" else "-"
                     val roiLabel = String.format(Locale.ENGLISH, "%+.1f%%", item.returnPercent)
 
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .then(if (onItemClick != null) Modifier.clickable { onItemClick(item) } else Modifier)
+                            .padding(vertical = 2.dp)
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -584,6 +591,7 @@ fun SectorAllocationDonutChart(
     sectors: List<SectorAllocationSummary>,
     totalValuePaise: Long,
     trimZeroPaise: Boolean,
+    onSectorClick: ((SectorAllocationSummary) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Card(
@@ -669,7 +677,11 @@ fun SectorAllocationDonutChart(
                 ) {
                     sectors.take(6).forEach { sector ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .then(if (onSectorClick != null) Modifier.clickable { onSectorClick(sector) } else Modifier)
+                                .padding(vertical = 3.dp, horizontal = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(

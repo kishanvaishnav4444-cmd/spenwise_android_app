@@ -15,19 +15,23 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
@@ -39,6 +43,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Flight
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Stars
@@ -63,6 +68,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -76,43 +82,121 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.entity.AppModeEntity
 import com.example.domain.model.AppModeKind
 import com.example.domain.model.CustomModeTemplate
+import com.example.domain.model.GstSlabs
 import com.example.domain.model.ModeSpecificSettings
+import com.example.domain.model.SpecializedModeType
 import com.example.domain.model.ThemePalette
+import com.example.domain.util.MoneyFormatter
 
 data class ModeIconOption(val key: String, val label: String, val icon: ImageVector)
 
 val MODE_ICON_OPTIONS: List<ModeIconOption> = listOf(
     ModeIconOption("account_balance_wallet", "Wallet", Icons.Rounded.AccountBalanceWallet),
-    ModeIconOption("trending_up", "Market", Icons.AutoMirrored.Rounded.TrendingUp),
+    ModeIconOption("account_balance", "Loan", Icons.Rounded.AccountBalance),
     ModeIconOption("work", "Business", Icons.Rounded.Work),
+    ModeIconOption("trending_up", "Market", Icons.AutoMirrored.Rounded.TrendingUp),
     ModeIconOption("storefront", "Shop", Icons.Rounded.Storefront),
-    ModeIconOption("flight", "Travel", Icons.Rounded.Flight),
-    ModeIconOption("home", "Family", Icons.Rounded.Home),
     ModeIconOption("savings", "Savings", Icons.Rounded.Savings),
+    ModeIconOption("flight", "Travel", Icons.Rounded.Flight),
+    ModeIconOption("groups", "Split", Icons.Rounded.Groups),
+    ModeIconOption("home", "Rental", Icons.Rounded.Home),
     ModeIconOption("school", "Education", Icons.Rounded.School),
     ModeIconOption("directions_car", "Auto", Icons.Rounded.DirectionsCar),
     ModeIconOption("favorite", "Health", Icons.Rounded.Favorite),
-    ModeIconOption("groups", "Shared", Icons.Rounded.Groups),
     ModeIconOption("stars", "Custom", Icons.Rounded.Stars)
 )
 
 fun modeIconVector(iconKey: String): ImageVector =
     MODE_ICON_OPTIONS.firstOrNull { it.key == iconKey }?.icon ?: Icons.Rounded.Stars
 
-fun modeFeatureSummary(mode: AppModeEntity): String {
-    val parts = buildList {
-        if (mode.enableExpenses) add("Expenses")
-        if (mode.enableIncome) add("Income")
-        if (mode.enableBudgets) add("Budgets")
-        if (mode.enableInvestments) add("Stocks & P&L")
-        if (mode.enableAnalytics) add("Graphs")
+fun modeFeatureSummary(mode: AppModeEntity): String = when (mode.specializedType) {
+    SpecializedModeType.LOAN_TRACKER -> "EMI · Amortization · Prepayments · Payoff"
+    SpecializedModeType.BUSINESS -> "Sales · COGS · GST (CGST/SGST/IGST) · P&L"
+    SpecializedModeType.STOCK_MARKET -> "Stocks · Profit/Loss · Sectors · ROI Graphs"
+    SpecializedModeType.SAVINGS_GOALS -> "Targets · Required SIP · Deadlines"
+    SpecializedModeType.TRIP_TRAVEL -> "Budget · FX Converter · Daily Burn"
+    SpecializedModeType.SPLIT_BILL -> "Group Splits · Balances · Settlements"
+    SpecializedModeType.RENTAL_PROPERTY -> "Rent · NOI · Cap Rate · Cash-on-Cash"
+    SpecializedModeType.HYBRID, SpecializedModeType.PERSONAL -> {
+        val parts = buildList {
+            if (mode.enableExpenses) add("Expenses")
+            if (mode.enableIncome) add("Income")
+            if (mode.enableBudgets) add("Budgets")
+            if (mode.enableInvestments) add("Stocks & P&L")
+            if (mode.enableAnalytics) add("Graphs")
+        }
+        if (parts.isEmpty()) mode.kind.subtitle else parts.joinToString(" · ")
     }
-    return if (parts.isEmpty()) mode.kind.subtitle else parts.joinToString(" · ")
+}
+
+/**
+ * Reliable, accessible (>= 48.dp touch target) Mode Switcher button shared across ALL mode home screens.
+ */
+@Composable
+fun ModeSwitcherPillButton(
+    activeMode: AppModeEntity,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = Color(activeMode.colorArgb)
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .testTag("home_mode_switcher_pill_container"),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+            modifier = Modifier
+                .heightIn(min = 40.dp)
+                .testTag("home_mode_switcher_pill")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = modeIconVector(activeMode.iconKey),
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                Text(
+                    text = activeMode.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 108.dp)
+                )
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Switch mode",
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -136,6 +220,7 @@ fun ModeSwitcherSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 6.dp)
                 .testTag("mode_switcher_sheet")
         ) {
@@ -146,7 +231,7 @@ fun ModeSwitcherSheet(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "Each mode keeps its own records, features, theme, and independent settings.",
+                text = "Switch between Personal and custom modes. Each keeps its own records, calculations, theme & settings.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -158,6 +243,10 @@ fun ModeSwitcherSheet(
                     val isSelected = mode.id == activeModeId
                     val modeColor = Color(mode.colorArgb)
                     Surface(
+                        onClick = {
+                            onSelectMode(mode.id)
+                            onDismiss()
+                        },
                         shape = RoundedCornerShape(18.dp),
                         color = if (isSelected) {
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
@@ -171,10 +260,6 @@ fun ModeSwitcherSheet(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                onSelectMode(mode.id)
-                                onDismiss()
-                            }
                             .testTag("mode_switcher_item_${mode.id}")
                     ) {
                         Row(
@@ -218,7 +303,7 @@ fun ModeSwitcherSheet(
                                             color = MaterialTheme.colorScheme.secondaryContainer
                                         ) {
                                             Text(
-                                                text = "Custom",
+                                                text = mode.specializedType.shortLabel,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
@@ -307,7 +392,7 @@ fun ModeSwitcherSheet(
             onDismissRequest = { modePendingDelete = null },
             title = { Text("Delete ${target.name} Mode?") },
             text = {
-                Text("This permanently deletes '${target.name}' along with its transactions, budgets, and investments. Your Personal and Stock Market modes will not be affected.")
+                Text("This permanently deletes '${target.name}' along with all records inside it. Your Personal mode will not be affected.")
             },
             confirmButton = {
                 Button(
@@ -333,6 +418,7 @@ fun CustomModeBuilderScreen(
         name: String,
         iconKey: String,
         colorArgb: Long,
+        modeType: SpecializedModeType,
         enableExpenses: Boolean,
         enableIncome: Boolean,
         enableBudgets: Boolean,
@@ -347,12 +433,14 @@ fun CustomModeBuilderScreen(
     onBack: () -> Unit
 ) {
     val isEditing = existingMode != null
+    val initialType = existingMode?.specializedType ?: SpecializedModeType.PERSONAL
     val initialPrefs = remember(existingMode) {
         existingMode?.parsedSettings() ?: ModeSpecificSettings(themePalette = ThemePalette.SAPPHIRE)
     }
 
     var name by remember(existingMode) { mutableStateOf(existingMode?.name ?: "") }
-    var selectedTemplate by remember { mutableStateOf<CustomModeTemplate?>(if (isEditing) null else CustomModeTemplate.LEDGER_BUDGET) }
+    var selectedTemplate by remember { mutableStateOf(if (isEditing) null else CustomModeTemplate.LEDGER_BUDGET) }
+    var selectedType by remember(existingMode) { mutableStateOf(initialType) }
     var iconKey by remember(existingMode) { mutableStateOf(existingMode?.iconKey ?: "work") }
     var selectedPalette by remember(existingMode) { mutableStateOf(initialPrefs.themePalette) }
 
@@ -364,6 +452,23 @@ fun CustomModeBuilderScreen(
     var enablePaymentMethods by remember(existingMode) { mutableStateOf(existingMode?.enablePaymentMethods ?: true) }
     var enableNoSpendPlanner by remember(existingMode) { mutableStateOf(existingMode?.enableNoSpendPlanner ?: true) }
     var enableLowMoneyAlerts by remember(existingMode) { mutableStateOf(existingMode?.enableLowMoneyAlerts ?: true) }
+
+    // Mode-specific setup fields
+    var loanRateInput by remember(existingMode) { mutableStateOf(initialPrefs.defaultInterestRatePercent.toString()) }
+    var loanTenureInput by remember(existingMode) { mutableStateOf(initialPrefs.defaultLoanTenureMonths.toString()) }
+    var businessNameInput by remember(existingMode) { mutableStateOf(initialPrefs.businessName) }
+    var gstEnabled by remember(existingMode) { mutableStateOf(initialPrefs.gstEnabled) }
+    var gstInterState by remember(existingMode) { mutableStateOf(initialPrefs.gstInterState) }
+    var gstRate by remember(existingMode) { mutableStateOf(initialPrefs.defaultGstRatePercent) }
+    var goalReturnInput by remember(existingMode) { mutableStateOf(initialPrefs.defaultExpectedReturnPercent.toString()) }
+    var tripCurrencyInput by remember(existingMode) { mutableStateOf(initialPrefs.tripCurrencyCode) }
+    var tripFxInput by remember(existingMode) { mutableStateOf(initialPrefs.tripExchangeRate.toString()) }
+    var tripBudgetInput by remember(existingMode) {
+        mutableStateOf(MoneyFormatter.paiseToEditableString(initialPrefs.tripBudgetPaise))
+    }
+    var splitMembersInput by remember(existingMode) { mutableStateOf(initialPrefs.splitDefaultMembers) }
+    var rentalCapTargetInput by remember(existingMode) { mutableStateOf(initialPrefs.targetCapRatePercent.toString()) }
+    var rentalCocTargetInput by remember(existingMode) { mutableStateOf(initialPrefs.targetCashOnCashPercent.toString()) }
 
     var errorText by remember { mutableStateOf<String?>(null) }
 
@@ -392,23 +497,10 @@ fun CustomModeBuilderScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Mode Name
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it.take(28); errorText = null },
-                label = { Text("Mode Name *") },
-                placeholder = { Text("e.g. Business, Trip, Crypto, Side Hustle") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("custom_mode_name_input")
-            )
-
-            // Quick Templates
             if (!isEditing) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Quick Starting Template",
+                        text = "Choose Mode Type",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -422,6 +514,12 @@ fun CustomModeBuilderScreen(
                                 selected = selectedTemplate == tpl,
                                 onClick = {
                                     selectedTemplate = tpl
+                                    selectedType = tpl.modeType
+                                    if (name.isBlank() || CustomModeTemplate.entries.any { it.defaultNameSuggestion == name }) {
+                                        name = tpl.defaultNameSuggestion
+                                    }
+                                    iconKey = tpl.modeType.defaultIconKey
+                                    selectedPalette = tpl.modeType.defaultPalette
                                     enableExpenses = tpl.enableExpenses
                                     enableIncome = tpl.enableIncome
                                     enableBudgets = tpl.enableBudgets
@@ -438,13 +536,168 @@ fun CustomModeBuilderScreen(
                         }
                     }
                     selectedTemplate?.let { tpl ->
-                        Text(
-                            text = tpl.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = tpl.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(28); errorText = null },
+                label = { Text("Mode Name *") },
+                placeholder = { Text("e.g. Home Loan, My Shop, Goa Trip, Stocks") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("custom_mode_name_input")
+            )
+
+            // Specialized Mode Setup Card
+            when (selectedType) {
+                SpecializedModeType.LOAN_TRACKER -> {
+                    ModeConfigCard(title = "Loan & EMI Defaults") {
+                        OutlinedTextField(
+                            value = loanRateInput,
+                            onValueChange = { loanRateInput = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("Default Annual Interest Rate (%)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = loanTenureInput,
+                            onValueChange = { loanTenureInput = it.filter { c -> c.isDigit() } },
+                            label = { Text("Default Tenure (Months)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
+                SpecializedModeType.BUSINESS -> {
+                    ModeConfigCard(title = "Business & GST Defaults") {
+                        OutlinedTextField(
+                            value = businessNameInput,
+                            onValueChange = { businessNameInput = it.take(40) },
+                            label = { Text("Business / Shop Name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        ModeFeatureToggleRow(
+                            title = "Enable GST Tracking",
+                            subtitle = "Track Output GST, Input Tax Credit & Net Payable",
+                            checked = gstEnabled,
+                            onCheckedChange = { gstEnabled = it },
+                            testTag = "builder_gst_enabled"
+                        )
+                        if (gstEnabled) {
+                            ModeFeatureToggleRow(
+                                title = "Inter-State Supply (IGST)",
+                                subtitle = if (gstInterState) "Full IGST" else "Split equally into CGST + SGST",
+                                checked = gstInterState,
+                                onCheckedChange = { gstInterState = it },
+                                testTag = "builder_gst_interstate"
+                            )
+                            Text("Default GST Slab", style = MaterialTheme.typography.labelLarge)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                GstSlabs.PRESETS.forEach { slab ->
+                                    FilterChip(
+                                        selected = gstRate == slab,
+                                        onClick = { gstRate = slab },
+                                        label = { Text("${slab.toInt()}%") }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                SpecializedModeType.SAVINGS_GOALS -> {
+                    ModeConfigCard(title = "Savings Goal Defaults") {
+                        OutlinedTextField(
+                            value = goalReturnInput,
+                            onValueChange = { goalReturnInput = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("Expected Annual Return (% for SIP)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                SpecializedModeType.TRIP_TRAVEL -> {
+                    ModeConfigCard(title = "Trip Budget & Currency") {
+                        OutlinedTextField(
+                            value = tripBudgetInput,
+                            onValueChange = { tripBudgetInput = it.filter { c -> c.isDigit() || c == '.' } },
+                            label = { Text("Trip Budget (₹)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = tripCurrencyInput,
+                                onValueChange = { tripCurrencyInput = it.uppercase().take(4) },
+                                label = { Text("Foreign Code") },
+                                placeholder = { Text("USD") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = tripFxInput,
+                                onValueChange = { tripFxInput = it.filter { c -> c.isDigit() || c == '.' } },
+                                label = { Text("1 FX = ₹") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+                SpecializedModeType.SPLIT_BILL -> {
+                    ModeConfigCard(title = "Default Group Members") {
+                        OutlinedTextField(
+                            value = splitMembersInput,
+                            onValueChange = { splitMembersInput = it },
+                            label = { Text("Members (comma-separated)") },
+                            placeholder = { Text("You,Riya,Arjun,Sam") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                SpecializedModeType.RENTAL_PROPERTY -> {
+                    ModeConfigCard(title = "Rental Target Benchmarks") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = rentalCapTargetInput,
+                                onValueChange = { rentalCapTargetInput = it.filter { c -> c.isDigit() || c == '.' } },
+                                label = { Text("Target Cap Rate %") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = rentalCocTargetInput,
+                                onValueChange = { rentalCocTargetInput = it.filter { c -> c.isDigit() || c == '.' } },
+                                label = { Text("Target ROI %") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+                else -> Unit
             }
 
             // Icon Selector
@@ -490,7 +743,7 @@ fun CustomModeBuilderScreen(
                 }
             }
 
-            // Mode Independent Color Palette
+            // Independent Color Theme
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "Mode Color Theme (Independent per Mode)",
@@ -507,6 +760,7 @@ fun CustomModeBuilderScreen(
                         val swatch = Color(palette.previewPrimaryArgb)
                         Box(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(44.dp)
                                 .clip(CircleShape)
                                 .background(swatch)
@@ -537,84 +791,40 @@ fun CustomModeBuilderScreen(
                 )
             }
 
-            // Granular Feature Selections
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            // Granular Feature Toggles shown for Personal / Hybrid / Stock modes
+            if (selectedType == SpecializedModeType.PERSONAL ||
+                selectedType == SpecializedModeType.HYBRID ||
+                selectedType == SpecializedModeType.STOCK_MARKET
             ) {
-                Column(modifier = Modifier.padding(vertical = 8.dp)) {
-                    Text(
-                        text = "Select Features Needed in This Mode",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                    )
-
-                    ModeFeatureToggleRow(
-                        title = "Expenses Tracking",
-                        subtitle = "Log expenses, categories & daily outflow",
-                        checked = enableExpenses,
-                        onCheckedChange = { enableExpenses = it; errorText = null },
-                        testTag = "feature_toggle_expenses"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    ModeFeatureToggleRow(
-                        title = "Income Tracking",
-                        subtitle = "Record salary, freelance, or business revenue",
-                        checked = enableIncome,
-                        onCheckedChange = { enableIncome = it; errorText = null },
-                        testTag = "feature_toggle_income"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    ModeFeatureToggleRow(
-                        title = "Monthly Budgets",
-                        subtitle = "Set monthly & category spending limits",
-                        checked = enableBudgets,
-                        onCheckedChange = { enableBudgets = it },
-                        testTag = "feature_toggle_budgets"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    ModeFeatureToggleRow(
-                        title = "Stock & Investment Portfolio",
-                        subtitle = "Track invested capital by date/month, profit, loss & ROI graphs",
-                        checked = enableInvestments,
-                        onCheckedChange = { enableInvestments = it; errorText = null },
-                        testTag = "feature_toggle_investments"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    ModeFeatureToggleRow(
-                        title = "Analytics & Graphs",
-                        subtitle = "Charts, trends, averages & period comparisons",
-                        checked = enableAnalytics,
-                        onCheckedChange = { enableAnalytics = it },
-                        testTag = "feature_toggle_analytics"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    ModeFeatureToggleRow(
-                        title = "Payment Methods Breakdown",
-                        subtitle = "UPI, Cash, Card & Net Banking analytics",
-                        checked = enablePaymentMethods,
-                        onCheckedChange = { enablePaymentMethods = it },
-                        testTag = "feature_toggle_payment_methods"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    ModeFeatureToggleRow(
-                        title = "Budget Planner & No-Spend Days",
-                        subtitle = "Projected monthly need & zero-spend day guidance",
-                        checked = enableNoSpendPlanner,
-                        onCheckedChange = { enableNoSpendPlanner = it },
-                        testTag = "feature_toggle_nospend"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    ModeFeatureToggleRow(
-                        title = "Low-Money & Over-Budget Alerts",
-                        subtitle = "Warnings & optional strict expense guard",
-                        checked = enableLowMoneyAlerts,
-                        onCheckedChange = { enableLowMoneyAlerts = it },
-                        testTag = "feature_toggle_low_alerts"
-                    )
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                        Text(
+                            text = "Select Features Needed in This Mode",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                        )
+                        ModeFeatureToggleRow("Expenses Tracking", "Log expenses, categories & daily outflow", enableExpenses, { enableExpenses = it; errorText = null }, "feature_toggle_expenses")
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        ModeFeatureToggleRow("Income Tracking", "Record salary, freelance, or revenue", enableIncome, { enableIncome = it; errorText = null }, "feature_toggle_income")
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        ModeFeatureToggleRow("Monthly Budgets", "Set monthly & category spending limits", enableBudgets, { enableBudgets = it }, "feature_toggle_budgets")
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        ModeFeatureToggleRow("Stock & Investment Portfolio", "Track capital by date, profit, loss & ROI graphs", enableInvestments, { enableInvestments = it; errorText = null }, "feature_toggle_investments")
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        ModeFeatureToggleRow("Analytics & Graphs", "Charts, trends, averages & comparisons", enableAnalytics, { enableAnalytics = it }, "feature_toggle_analytics")
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        ModeFeatureToggleRow("Payment Methods Breakdown", "UPI, Cash, Card & Net Banking analytics", enablePaymentMethods, { enablePaymentMethods = it }, "feature_toggle_payment_methods")
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        ModeFeatureToggleRow("Budget Planner & No-Spend Days", "Projected monthly need & zero-spend day guidance", enableNoSpendPlanner, { enableNoSpendPlanner = it }, "feature_toggle_nospend")
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        ModeFeatureToggleRow("Low-Money & Over-Budget Alerts", "Warnings & optional strict expense guard", enableLowMoneyAlerts, { enableLowMoneyAlerts = it }, "feature_toggle_low_alerts")
+                    }
                 }
             }
 
@@ -634,12 +844,29 @@ fun CustomModeBuilderScreen(
                         errorText = "Please enter a name for your custom mode."
                         return@Button
                     }
-                    if (!enableExpenses && !enableIncome && !enableInvestments) {
+                    if (selectedType == SpecializedModeType.PERSONAL &&
+                        !enableExpenses && !enableIncome && !enableInvestments
+                    ) {
                         errorText = "Enable at least one tracking feature (Expenses, Income, or Investments)."
                         return@Button
                     }
 
-                    val updatedPrefs = initialPrefs.copy(themePalette = selectedPalette)
+                    val updatedPrefs = initialPrefs.copy(
+                        themePalette = selectedPalette,
+                        defaultInterestRatePercent = loanRateInput.toDoubleOrNull()?.coerceIn(0.0, 60.0) ?: initialPrefs.defaultInterestRatePercent,
+                        defaultLoanTenureMonths = loanTenureInput.toIntOrNull()?.coerceIn(1, 600) ?: initialPrefs.defaultLoanTenureMonths,
+                        businessName = businessNameInput.trim(),
+                        gstEnabled = gstEnabled,
+                        gstInterState = gstInterState,
+                        defaultGstRatePercent = gstRate,
+                        defaultExpectedReturnPercent = goalReturnInput.toDoubleOrNull()?.coerceIn(0.0, 50.0) ?: initialPrefs.defaultExpectedReturnPercent,
+                        tripCurrencyCode = tripCurrencyInput.trim().uppercase().ifBlank { "INR" }.take(6),
+                        tripExchangeRate = tripFxInput.toDoubleOrNull()?.coerceIn(0.001, 10000.0) ?: 1.0,
+                        tripBudgetPaise = MoneyFormatter.parseRupeeInputToPaise(tripBudgetInput) ?: initialPrefs.tripBudgetPaise,
+                        splitDefaultMembers = splitMembersInput.trim().ifBlank { "You,Friend 1,Friend 2" },
+                        targetCapRatePercent = rentalCapTargetInput.toDoubleOrNull()?.coerceIn(0.5, 50.0) ?: initialPrefs.targetCapRatePercent,
+                        targetCashOnCashPercent = rentalCocTargetInput.toDoubleOrNull()?.coerceIn(0.5, 100.0) ?: initialPrefs.targetCashOnCashPercent
+                    )
                     val colorArgb = selectedPalette.previewPrimaryArgb
 
                     if (existingMode == null) {
@@ -647,6 +874,7 @@ fun CustomModeBuilderScreen(
                             trimmed,
                             iconKey,
                             colorArgb,
+                            selectedType,
                             enableExpenses,
                             enableIncome,
                             enableBudgets,
@@ -671,7 +899,8 @@ fun CustomModeBuilderScreen(
                                 enablePaymentMethods = enablePaymentMethods,
                                 enableNoSpendPlanner = enableNoSpendPlanner,
                                 enableLowMoneyAlerts = enableLowMoneyAlerts,
-                                settingsJson = updatedPrefs.toJson()
+                                settingsJson = updatedPrefs.toJson(),
+                                modeType = selectedType.name
                             )
                         )
                     }
@@ -689,6 +918,29 @@ fun CustomModeBuilderScreen(
                     fontWeight = FontWeight.SemiBold
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ModeConfigCard(title: String, content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            content()
         }
     }
 }

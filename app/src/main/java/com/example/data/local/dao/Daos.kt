@@ -8,7 +8,11 @@ import androidx.room.Query
 import androidx.room.Update
 import com.example.data.local.entity.AppModeEntity
 import com.example.data.local.entity.BudgetEntity
+import com.example.data.local.entity.BusinessEntryEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.LoanEntity
+import com.example.data.local.entity.LoanPaymentEntity
+import com.example.data.local.entity.ModeRecordEntity
 import com.example.data.local.entity.StockEntryEntity
 import com.example.data.local.entity.TransactionEntity
 import kotlinx.coroutines.flow.Flow
@@ -220,5 +224,104 @@ interface StockEntryDao {
     suspend fun deleteForMode(modeId: Long)
 
     @Query("DELETE FROM stock_entries")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface LoanDao {
+    @Query("SELECT * FROM loans WHERE modeId = :modeId ORDER BY startDateMillis DESC, id DESC")
+    fun observeForMode(modeId: Long): Flow<List<LoanEntity>>
+
+    @Query("SELECT * FROM loans WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): LoanEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(loan: LoanEntity): Long
+
+    @Update
+    suspend fun update(loan: LoanEntity)
+
+    @Delete
+    suspend fun delete(loan: LoanEntity)
+
+    @Query("DELETE FROM loans WHERE modeId = :modeId")
+    suspend fun deleteForMode(modeId: Long)
+
+    @Query("DELETE FROM loans")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface LoanPaymentDao {
+    @Query("SELECT * FROM loan_payments WHERE modeId = :modeId ORDER BY paymentDateMillis DESC, id DESC")
+    fun observeForMode(modeId: Long): Flow<List<LoanPaymentEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(payment: LoanPaymentEntity): Long
+
+    @Update
+    suspend fun update(payment: LoanPaymentEntity)
+
+    @Delete
+    suspend fun delete(payment: LoanPaymentEntity)
+
+    @Query("DELETE FROM loan_payments WHERE loanId = :loanId")
+    suspend fun deleteForLoan(loanId: Long)
+
+    @Query("DELETE FROM loan_payments WHERE modeId = :modeId")
+    suspend fun deleteForMode(modeId: Long)
+
+    @Query("DELETE FROM loan_payments")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface BusinessEntryDao {
+    @Query("SELECT * FROM business_entries WHERE modeId = :modeId ORDER BY dateMillis DESC, id DESC")
+    fun observeForMode(modeId: Long): Flow<List<BusinessEntryEntity>>
+
+    @Query("SELECT * FROM business_entries WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): BusinessEntryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entry: BusinessEntryEntity): Long
+
+    @Update
+    suspend fun update(entry: BusinessEntryEntity)
+
+    @Delete
+    suspend fun delete(entry: BusinessEntryEntity)
+
+    @Query("DELETE FROM business_entries WHERE modeId = :modeId")
+    suspend fun deleteForMode(modeId: Long)
+
+    @Query("DELETE FROM business_entries")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface ModeRecordDao {
+    @Query("SELECT * FROM mode_records WHERE modeId = :modeId ORDER BY dateMillis DESC, id DESC")
+    fun observeForMode(modeId: Long): Flow<List<ModeRecordEntity>>
+
+    @Query("SELECT * FROM mode_records WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): ModeRecordEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(record: ModeRecordEntity): Long
+
+    @Update
+    suspend fun update(record: ModeRecordEntity)
+
+    @Delete
+    suspend fun delete(record: ModeRecordEntity)
+
+    @Query("DELETE FROM mode_records WHERE parentId = :parentId")
+    suspend fun deleteByParent(parentId: Long)
+
+    @Query("DELETE FROM mode_records WHERE modeId = :modeId")
+    suspend fun deleteForMode(modeId: Long)
+
+    @Query("DELETE FROM mode_records")
     suspend fun deleteAll()
 }

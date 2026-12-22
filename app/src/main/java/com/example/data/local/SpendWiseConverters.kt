@@ -3,6 +3,10 @@ package com.example.data.local
 import androidx.room.TypeConverter
 import com.example.data.local.entity.CategoryEntity
 import com.example.domain.model.AppModeKind
+import com.example.domain.model.BusinessEntryKind
+import com.example.domain.model.BusinessPaymentStatus
+import com.example.domain.model.LoanCategory
+import com.example.domain.model.LoanDirection
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.StockAction
 import com.example.domain.model.TransactionType
@@ -35,6 +39,34 @@ class SpendWiseConverters {
     @TypeConverter
     fun toStockAction(value: String): StockAction =
         runCatching { StockAction.valueOf(value) }.getOrDefault(StockAction.BUY)
+
+    @TypeConverter
+    fun fromLoanDirection(value: LoanDirection): String = value.name
+
+    @TypeConverter
+    fun toLoanDirection(value: String): LoanDirection =
+        runCatching { LoanDirection.valueOf(value) }.getOrDefault(LoanDirection.TAKEN)
+
+    @TypeConverter
+    fun fromLoanCategory(value: LoanCategory): String = value.name
+
+    @TypeConverter
+    fun toLoanCategory(value: String): LoanCategory =
+        runCatching { LoanCategory.valueOf(value) }.getOrDefault(LoanCategory.PERSONAL)
+
+    @TypeConverter
+    fun fromBusinessEntryKind(value: BusinessEntryKind): String = value.name
+
+    @TypeConverter
+    fun toBusinessEntryKind(value: String): BusinessEntryKind =
+        runCatching { BusinessEntryKind.valueOf(value) }.getOrDefault(BusinessEntryKind.SALE)
+
+    @TypeConverter
+    fun fromBusinessPaymentStatus(value: BusinessPaymentStatus): String = value.name
+
+    @TypeConverter
+    fun toBusinessPaymentStatus(value: String): BusinessPaymentStatus =
+        runCatching { BusinessPaymentStatus.valueOf(value) }.getOrDefault(BusinessPaymentStatus.PAID)
 }
 
 object DefaultCategories {

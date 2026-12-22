@@ -6,6 +6,112 @@ enum class AppModeKind(val label: String, val subtitle: String) {
     CUSTOM("Custom", "Tailored workspace with your selected tools & settings")
 }
 
+enum class SpecializedModeType(
+    val label: String,
+    val shortLabel: String,
+    val subtitle: String,
+    val defaultIconKey: String,
+    val defaultPalette: ThemePalette
+) {
+    PERSONAL(
+        label = "Personal",
+        shortLabel = "Personal",
+        subtitle = "Everyday expenses, income & monthly budgets",
+        defaultIconKey = "account_balance_wallet",
+        defaultPalette = ThemePalette.EMERALD
+    ),
+    LOAN_TRACKER(
+        label = "Loan & EMI",
+        shortLabel = "Loans",
+        subtitle = "Loans, EMI schedule, interest vs principal & prepayments",
+        defaultIconKey = "account_balance",
+        defaultPalette = ThemePalette.AMETHYST
+    ),
+    BUSINESS(
+        label = "Business & GST",
+        shortLabel = "Business",
+        subtitle = "Revenue, COGS, GST (CGST/SGST/IGST), invoices & profit",
+        defaultIconKey = "work",
+        defaultPalette = ThemePalette.SAPPHIRE
+    ),
+    STOCK_MARKET(
+        label = "Stock Market",
+        shortLabel = "Stocks",
+        subtitle = "Investments, holdings, profit/loss, sector & ROI graphs",
+        defaultIconKey = "trending_up",
+        defaultPalette = ThemePalette.MIDNIGHT_INDIGO
+    ),
+    SAVINGS_GOALS(
+        label = "Savings Goals",
+        shortLabel = "Goals",
+        subtitle = "Targets, required monthly SIP, compounding & progress",
+        defaultIconKey = "savings",
+        defaultPalette = ThemePalette.OCEAN_TEAL
+    ),
+    TRIP_TRAVEL(
+        label = "Trip & Travel",
+        shortLabel = "Travel",
+        subtitle = "Trip budget, FX rate converter, daily burn & category split",
+        defaultIconKey = "flight",
+        defaultPalette = ThemePalette.TERRACOTTA
+    ),
+    SPLIT_BILL(
+        label = "Split Bill",
+        shortLabel = "Split",
+        subtitle = "Group expenses, custom splits & simplified settlements",
+        defaultIconKey = "groups",
+        defaultPalette = ThemePalette.AMBER_BRONZE
+    ),
+    RENTAL_PROPERTY(
+        label = "Rental Property",
+        shortLabel = "Rentals",
+        subtitle = "Rent income, expenses, NOI, Cap Rate & Cash-on-Cash ROI",
+        defaultIconKey = "home",
+        defaultPalette = ThemePalette.FOREST_SAGE
+    ),
+    HYBRID(
+        label = "Hybrid Finance",
+        shortLabel = "Hybrid",
+        subtitle = "Combine expenses, income, budgets & investments together",
+        defaultIconKey = "stars",
+        defaultPalette = ThemePalette.ROSE
+    )
+}
+
+enum class LoanDirection(val label: String, val shortLabel: String) {
+    TAKEN("Loan Taken (Debt)", "Borrowed"),
+    GIVEN("Loan Given (Lending)", "Lent")
+}
+
+enum class LoanCategory(val label: String) {
+    HOME("Home Loan"),
+    CAR("Auto / Car Loan"),
+    PERSONAL("Personal Loan"),
+    EDUCATION("Education Loan"),
+    BUSINESS("Business Loan"),
+    GOLD("Gold Loan"),
+    FRIENDS_FAMILY("Friends / Family"),
+    OTHER("Other")
+}
+
+enum class BusinessEntryKind(val label: String, val shortLabel: String) {
+    SALE("Sales / Invoice", "Sale"),
+    COGS("Cost of Goods (COGS)", "COGS"),
+    EXPENSE("Operating Expense", "Expense")
+}
+
+enum class BusinessPaymentStatus(val label: String) {
+    PAID("Paid"),
+    PENDING("Pending"),
+    PARTIAL("Partial")
+}
+
+enum class SplitType(val label: String) {
+    EQUAL("Equal"),
+    EXACT("Exact ₹"),
+    PERCENT("Percent %")
+}
+
 enum class StockAction(val label: String, val shortLabel: String) {
     BUY("Buy / Invest", "BUY"),
     SELL("Sell / Exit", "SELL"),
@@ -38,9 +144,28 @@ object StockSectors {
     )
 }
 
+object GstSlabs {
+    val PRESETS: List<Double> = listOf(0.0, 5.0, 12.0, 18.0, 28.0)
+}
+
+object TravelCategories {
+    val PRESETS: List<String> = listOf(
+        "Flights",
+        "Lodging",
+        "Food & Dining",
+        "Transport",
+        "Activities",
+        "Shopping",
+        "Visa / Insurance",
+        "Other"
+    )
+}
+
 enum class CustomModeTemplate(
     val label: String,
     val description: String,
+    val modeType: SpecializedModeType,
+    val defaultNameSuggestion: String,
     val enableExpenses: Boolean,
     val enableIncome: Boolean,
     val enableBudgets: Boolean,
@@ -52,7 +177,9 @@ enum class CustomModeTemplate(
 ) {
     LEDGER_BUDGET(
         label = "Expense & Budget",
-        description = "Track spending, income, budgets, and charts",
+        description = "Track spending, income, budgets, and charts (e.g. Family, Side Hustle)",
+        modeType = SpecializedModeType.PERSONAL,
+        defaultNameSuggestion = "Family Budget",
         enableExpenses = true,
         enableIncome = true,
         enableBudgets = true,
@@ -62,9 +189,39 @@ enum class CustomModeTemplate(
         enableNoSpendPlanner = true,
         enableLowMoneyAlerts = true
     ),
+    LOAN_TRACKER(
+        label = "Loan & EMI",
+        description = "Track loans taken/given, EMI, amortization schedule, interest vs principal, prepayments & payoff dates",
+        modeType = SpecializedModeType.LOAN_TRACKER,
+        defaultNameSuggestion = "Loans & EMIs",
+        enableExpenses = false,
+        enableIncome = false,
+        enableBudgets = false,
+        enableAnalytics = true,
+        enableInvestments = false,
+        enablePaymentMethods = false,
+        enableNoSpendPlanner = false,
+        enableLowMoneyAlerts = false
+    ),
+    BUSINESS(
+        label = "Business & GST",
+        description = "Track sales, COGS, operating expenses, GST (CGST/SGST/IGST), invoices, receivables & P&L margin",
+        modeType = SpecializedModeType.BUSINESS,
+        defaultNameSuggestion = "My Business",
+        enableExpenses = false,
+        enableIncome = false,
+        enableBudgets = false,
+        enableAnalytics = true,
+        enableInvestments = false,
+        enablePaymentMethods = true,
+        enableNoSpendPlanner = false,
+        enableLowMoneyAlerts = false
+    ),
     INVESTMENT_PORTFOLIO(
-        label = "Investment & Assets",
-        description = "Track investments by date/month, profit, loss & ROI",
+        label = "Stock Market",
+        description = "Track investments by date/month, holdings, profit, loss, dividends, sector donut & ROI graphs",
+        modeType = SpecializedModeType.STOCK_MARKET,
+        defaultNameSuggestion = "Stock Market",
         enableExpenses = false,
         enableIncome = false,
         enableBudgets = false,
@@ -74,9 +231,67 @@ enum class CustomModeTemplate(
         enableNoSpendPlanner = false,
         enableLowMoneyAlerts = false
     ),
+    SAVINGS_GOALS(
+        label = "Savings Goals",
+        description = "Set financial targets, deadlines, expected return %, required monthly SIP & estimated completion date",
+        modeType = SpecializedModeType.SAVINGS_GOALS,
+        defaultNameSuggestion = "Savings Goals",
+        enableExpenses = false,
+        enableIncome = false,
+        enableBudgets = false,
+        enableAnalytics = true,
+        enableInvestments = false,
+        enablePaymentMethods = false,
+        enableNoSpendPlanner = false,
+        enableLowMoneyAlerts = false
+    ),
+    TRIP_TRAVEL(
+        label = "Trip & Travel",
+        description = "Track trip budget, foreign currency FX rate converter, daily burn rate & remaining daily allowance",
+        modeType = SpecializedModeType.TRIP_TRAVEL,
+        defaultNameSuggestion = "Trip Planner",
+        enableExpenses = false,
+        enableIncome = false,
+        enableBudgets = true,
+        enableAnalytics = true,
+        enableInvestments = false,
+        enablePaymentMethods = false,
+        enableNoSpendPlanner = false,
+        enableLowMoneyAlerts = false
+    ),
+    SPLIT_BILL(
+        label = "Split Bill",
+        description = "Split group expenses equally, by exact amount or %, with automatic minimum settlement transfers",
+        modeType = SpecializedModeType.SPLIT_BILL,
+        defaultNameSuggestion = "Group Splits",
+        enableExpenses = false,
+        enableIncome = false,
+        enableBudgets = false,
+        enableAnalytics = true,
+        enableInvestments = false,
+        enablePaymentMethods = false,
+        enableNoSpendPlanner = false,
+        enableLowMoneyAlerts = false
+    ),
+    RENTAL_PROPERTY(
+        label = "Rental Property",
+        description = "Track properties, monthly rent, expenses, mortgage, NOI, Cash Flow, Cap Rate & Cash-on-Cash ROI",
+        modeType = SpecializedModeType.RENTAL_PROPERTY,
+        defaultNameSuggestion = "Rental Assets",
+        enableExpenses = false,
+        enableIncome = false,
+        enableBudgets = false,
+        enableAnalytics = true,
+        enableInvestments = false,
+        enablePaymentMethods = false,
+        enableNoSpendPlanner = false,
+        enableLowMoneyAlerts = false
+    ),
     HYBRID_FINANCE(
-        label = "Business / Hybrid",
-        description = "Combine expenses, income, budgets, and investments",
+        label = "Hybrid Finance",
+        description = "Combine expenses, income, budgets, and stock/asset investments in one workspace",
+        modeType = SpecializedModeType.HYBRID,
+        defaultNameSuggestion = "Hybrid Wealth",
         enableExpenses = true,
         enableIncome = true,
         enableBudgets = true,
@@ -89,8 +304,8 @@ enum class CustomModeTemplate(
 }
 
 /**
- * Independent settings stored per workspace mode (Personal, Stock Market, or any Custom Mode).
- * Switching modes dynamically applies that mode's appearance, alerts, and domain preferences.
+ * Independent settings stored per workspace mode.
+ * Pure Kotlin flat JSON serialization keeps JVM unit tests independent of Android org.json stubs.
  */
 data class ModeSpecificSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -112,8 +327,30 @@ data class ModeSpecificSettings(
     val defaultBrokeragePercent: Double = 0.05,
     val targetAnnualReturnPercent: Double = 12.0,
     val stopLossWarningPercent: Double = 10.0,
-    val showUnrealizedInTotals: Boolean = true
+    val showUnrealizedInTotals: Boolean = true,
+    // Loan & EMI settings
+    val defaultInterestRatePercent: Double = 9.5,
+    val defaultLoanTenureMonths: Int = 60,
+    // Business & GST settings
+    val businessName: String = "",
+    val gstEnabled: Boolean = true,
+    val gstInterState: Boolean = false,
+    val defaultGstRatePercent: Double = 18.0,
+    // Savings Goals settings
+    val defaultExpectedReturnPercent: Double = 8.0,
+    // Trip & Travel settings
+    val tripCurrencyCode: String = "INR",
+    val tripExchangeRate: Double = 1.0,
+    val tripBudgetPaise: Long = 5_000_000L, // ₹50,000 default
+    // Split Bill settings
+    val splitDefaultMembers: String = "You,Friend 1,Friend 2",
+    // Rental Property settings
+    val targetCapRatePercent: Double = 6.0,
+    val targetCashOnCashPercent: Double = 8.0
 ) {
+    private fun sanitize(input: String): String =
+        input.replace("\\", "").replace("\"", "'").replace("\n", " ").replace("\r", " ")
+
     fun toJson(): String = buildString {
         append('{')
         append("\"themeMode\":\"${themeMode.name}\",")
@@ -133,7 +370,20 @@ data class ModeSpecificSettings(
         append("\"defaultBrokeragePercent\":$defaultBrokeragePercent,")
         append("\"targetAnnualReturnPercent\":$targetAnnualReturnPercent,")
         append("\"stopLossWarningPercent\":$stopLossWarningPercent,")
-        append("\"showUnrealizedInTotals\":$showUnrealizedInTotals")
+        append("\"showUnrealizedInTotals\":$showUnrealizedInTotals,")
+        append("\"defaultInterestRatePercent\":$defaultInterestRatePercent,")
+        append("\"defaultLoanTenureMonths\":$defaultLoanTenureMonths,")
+        append("\"businessName\":\"${sanitize(businessName)}\",")
+        append("\"gstEnabled\":$gstEnabled,")
+        append("\"gstInterState\":$gstInterState,")
+        append("\"defaultGstRatePercent\":$defaultGstRatePercent,")
+        append("\"defaultExpectedReturnPercent\":$defaultExpectedReturnPercent,")
+        append("\"tripCurrencyCode\":\"${sanitize(tripCurrencyCode)}\",")
+        append("\"tripExchangeRate\":$tripExchangeRate,")
+        append("\"tripBudgetPaise\":$tripBudgetPaise,")
+        append("\"splitDefaultMembers\":\"${sanitize(splitDefaultMembers)}\",")
+        append("\"targetCapRatePercent\":$targetCapRatePercent,")
+        append("\"targetCashOnCashPercent\":$targetCashOnCashPercent")
         append('}')
     }
 
@@ -181,6 +431,41 @@ data class ModeSpecificSettings(
             showUnrealizedInTotals = true
         )
 
+        fun defaultForType(type: SpecializedModeType): ModeSpecificSettings = when (type) {
+            SpecializedModeType.STOCK_MARKET -> defaultForStockMarket()
+            SpecializedModeType.LOAN_TRACKER -> ModeSpecificSettings(
+                themePalette = type.defaultPalette,
+                defaultInterestRatePercent = 9.5,
+                defaultLoanTenureMonths = 60
+            )
+            SpecializedModeType.BUSINESS -> ModeSpecificSettings(
+                themePalette = type.defaultPalette,
+                gstEnabled = true,
+                gstInterState = false,
+                defaultGstRatePercent = 18.0
+            )
+            SpecializedModeType.SAVINGS_GOALS -> ModeSpecificSettings(
+                themePalette = type.defaultPalette,
+                defaultExpectedReturnPercent = 8.0
+            )
+            SpecializedModeType.TRIP_TRAVEL -> ModeSpecificSettings(
+                themePalette = type.defaultPalette,
+                tripCurrencyCode = "INR",
+                tripExchangeRate = 1.0,
+                tripBudgetPaise = 5_000_000L
+            )
+            SpecializedModeType.SPLIT_BILL -> ModeSpecificSettings(
+                themePalette = type.defaultPalette,
+                splitDefaultMembers = "You,Friend 1,Friend 2"
+            )
+            SpecializedModeType.RENTAL_PROPERTY -> ModeSpecificSettings(
+                themePalette = type.defaultPalette,
+                targetCapRatePercent = 6.0,
+                targetCashOnCashPercent = 8.0
+            )
+            else -> ModeSpecificSettings(themePalette = type.defaultPalette)
+        }
+
         fun fromJson(raw: String?, fallback: ModeSpecificSettings = ModeSpecificSettings()): ModeSpecificSettings {
             if (raw.isNullOrBlank()) return fallback
             return runCatching {
@@ -227,7 +512,28 @@ data class ModeSpecificSettings(
                         .coerceIn(1.0, 200.0),
                     stopLossWarningPercent = dbl("stopLossWarningPercent", fallback.stopLossWarningPercent)
                         .coerceIn(1.0, 90.0),
-                    showUnrealizedInTotals = bool("showUnrealizedInTotals", fallback.showUnrealizedInTotals)
+                    showUnrealizedInTotals = bool("showUnrealizedInTotals", fallback.showUnrealizedInTotals),
+                    defaultInterestRatePercent = dbl("defaultInterestRatePercent", fallback.defaultInterestRatePercent)
+                        .coerceIn(0.0, 60.0),
+                    defaultLoanTenureMonths = intVal("defaultLoanTenureMonths", fallback.defaultLoanTenureMonths)
+                        .coerceIn(1, 600),
+                    businessName = str("businessName", fallback.businessName),
+                    gstEnabled = bool("gstEnabled", fallback.gstEnabled),
+                    gstInterState = bool("gstInterState", fallback.gstInterState),
+                    defaultGstRatePercent = dbl("defaultGstRatePercent", fallback.defaultGstRatePercent)
+                        .coerceIn(0.0, 28.0),
+                    defaultExpectedReturnPercent = dbl("defaultExpectedReturnPercent", fallback.defaultExpectedReturnPercent)
+                        .coerceIn(0.0, 50.0),
+                    tripCurrencyCode = str("tripCurrencyCode", fallback.tripCurrencyCode).ifBlank { "INR" }.take(6),
+                    tripExchangeRate = dbl("tripExchangeRate", fallback.tripExchangeRate)
+                        .coerceIn(0.001, 10000.0),
+                    tripBudgetPaise = lng("tripBudgetPaise", fallback.tripBudgetPaise).coerceAtLeast(0L),
+                    splitDefaultMembers = str("splitDefaultMembers", fallback.splitDefaultMembers)
+                        .ifBlank { "You,Friend 1,Friend 2" },
+                    targetCapRatePercent = dbl("targetCapRatePercent", fallback.targetCapRatePercent)
+                        .coerceIn(0.5, 50.0),
+                    targetCashOnCashPercent = dbl("targetCashOnCashPercent", fallback.targetCashOnCashPercent)
+                        .coerceIn(0.5, 100.0)
                 )
             }.getOrDefault(fallback)
         }
@@ -236,5 +542,5 @@ data class ModeSpecificSettings(
 
 object AppModeIds {
     const val PERSONAL: Long = 1L
-    const val STOCK_MARKET: Long = 2L
+    const val LEGACY_STOCK_MARKET: Long = 2L
 }

@@ -75,6 +75,9 @@ import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
 import com.example.domain.util.ValidationUtils
 import com.example.ui.components.CategoryBadge
+import com.example.ui.components.DetailBreakdownRow
+import com.example.ui.components.MetricDetailBottomSheet
+import com.example.ui.components.MetricDetailPayload
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.SpendWiseTextStyles
 import com.example.ui.theme.SpendWiseThemeExtras
@@ -101,6 +104,8 @@ fun BudgetsScreen(
     var editTarget by remember { mutableStateOf<BudgetEditTarget?>(null) }
     var showAddCategoryBudgetDialog by remember { mutableStateOf(false) }
     var budgetToDelete by remember { mutableStateOf<BudgetProgress?>(null) }
+    var detailPayload by remember { mutableStateOf<MetricDetailPayload?>(null) }
+    val semantic = SpendWiseThemeExtras.colors
 
     val existingBudgetCatIds = remember(state.categoryBudgets) {
         state.categoryBudgets.map { it.budget.categoryId }.toSet()
@@ -283,6 +288,28 @@ fun BudgetsScreen(
                     title = "Overall Monthly Budget",
                     isOverall = true,
                     lowMoneyThresholdPaise = if (state.warnOnInsufficientBalance) state.lowBalanceThresholdPaise else 0L,
+                    onCardClick = {
+                        val p = state.overallBudget
+                        detailPayload = MetricDetailPayload(
+                            title = "Overall Monthly Budget",
+                            highlightValue = MoneyFormatter.formatInr(p.remainingPaise),
+                            subtitle = "${DateUtils.formatMonthYear(state.selectedMonth)} · ${AnalyticsCalculator.roundPercentOneDecimal(p.percentageUsed)} used",
+                            formula = "Remaining = (Budget + Income) − Spent",
+                            highlightColor = if (p.remainingPaise < 0L) semantic.expense else semantic.income,
+                            rows = listOf(
+                                DetailBreakdownRow("Base Monthly Budget", MoneyFormatter.formatInr(p.budget.limitPaise)),
+                                DetailBreakdownRow("Income Added", MoneyFormatter.formatInr(p.incomeAddedPaise, showPlusSign = true), valueColor = semantic.income),
+                                DetailBreakdownRow("Total Available", MoneyFormatter.formatInr(p.budget.limitPaise + p.incomeAddedPaise)),
+                                DetailBreakdownRow("Total Spent", MoneyFormatter.formatInr(p.spentPaise), valueColor = semantic.expense),
+                                DetailBreakdownRow(
+                                    label = if (p.remainingPaise < 0L) "Exceeded By" else "Remaining",
+                                    value = MoneyFormatter.formatInr(abs(p.remainingPaise)),
+                                    valueColor = if (p.remainingPaise < 0L) semantic.expense else semantic.income
+                                ),
+                                DetailBreakdownRow("Low Money Threshold", MoneyFormatter.formatInr(state.lowBalanceThresholdPaise))
+                            )
+                        )
+                    },
                     onEdit = {
                         editTarget = BudgetEditTarget(
                             categoryId = BudgetEntity.OVERALL_CATEGORY_ID,
@@ -354,6 +381,26 @@ fun BudgetsScreen(
                     progress = progress,
                     title = progress.category?.name ?: "Category",
                     isOverall = false,
+                    onCardClick = {
+                        val name = progress.category?.name ?: "Category"
+                        detailPayload = MetricDetailPayload(
+                            title = "$name Budget",
+                            highlightValue = MoneyFormatter.formatInr(progress.remainingPaise),
+                            subtitle = "${DateUtils.formatMonthYear(state.selectedMonth)} · ${AnalyticsCalculator.roundPercentOneDecimal(progress.percentageUsed)} used",
+                            formula = "Remaining = Limit − Category Spend",
+                            highlightColor = if (progress.remainingPaise < 0L) semantic.expense else semantic.income,
+                            rows = listOf(
+                                DetailBreakdownRow("Monthly Limit", MoneyFormatter.formatInr(progress.budget.limitPaise)),
+                                DetailBreakdownRow("Spent", MoneyFormatter.formatInr(progress.spentPaise), valueColor = semantic.expense),
+                                DetailBreakdownRow(
+                                    label = if (progress.remainingPaise < 0L) "Exceeded By" else "Remaining",
+                                    value = MoneyFormatter.formatInr(abs(progress.remainingPaise)),
+                                    valueColor = if (progress.remainingPaise < 0L) semantic.expense else semantic.income
+                                ),
+                                DetailBreakdownRow("Alert State", progress.alertState.name.lowercase().replaceFirstChar { it.uppercase() })
+                            )
+                        )
+                    },
                     onEdit = {
                         editTarget = BudgetEditTarget(
                             categoryId = progress.budget.categoryId,
@@ -424,6 +471,8 @@ fun BudgetsScreen(
             }
         )
     }
+
+    detailPayload?.let { MetricDetailBottomSheet(payload = it, onDismiss = { detailPayload = null }) }
 }
 
 @Composable
@@ -431,6 +480,7 @@ private fun BudgetProgressCard(
     progress: BudgetProgress,
     title: String,
     isOverall: Boolean,
+    onCardClick: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     lowMoneyThresholdPaise: Long = 0L
@@ -447,6 +497,8 @@ private fun BudgetProgressCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onCardClick)
             .testTag(if (isOverall) "overall_budget_card" else "category_budget_card_${progress.budget.categoryId}"),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

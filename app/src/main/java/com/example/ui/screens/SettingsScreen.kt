@@ -124,6 +124,7 @@ import com.example.domain.model.FirstDayOfWeekOption
 import com.example.domain.model.IconColorTheme
 import com.example.domain.model.ModeSpecificSettings
 import com.example.domain.model.PaymentMethod
+import com.example.domain.model.SpecializedModeType
 import com.example.domain.model.StockExchange
 import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
@@ -185,6 +186,12 @@ fun SettingsScreen(
     onStockTargetReturnChange: (Double) -> Unit,
     onStockStopLossChange: (Double) -> Unit,
     onStockShowUnrealizedChange: (Boolean) -> Unit,
+    onLoanDefaultsChange: (Double, Int) -> Unit = { _, _ -> },
+    onBusinessSettingsChange: (String?, Boolean?, Boolean?, Double?) -> Unit = { _, _, _, _ -> },
+    onSavingsReturnChange: (Double) -> Unit = {},
+    onTripSettingsChange: (String?, Double?, Long?) -> Unit = { _, _, _ -> },
+    onSplitMembersChange: (String) -> Unit = {},
+    onRentalTargetsChange: (Double, Double) -> Unit = { _, _ -> },
     onDailyReminderConfigChange: (enabled: Boolean, count: Int, times: List<String>) -> Unit,
     onResetSettings: () -> Unit,
     onOpenCategories: () -> Unit,
@@ -236,6 +243,12 @@ fun SettingsScreen(
     var showStockBrokerageDialog by remember { mutableStateOf(false) }
     var showStockTargetReturnDialog by remember { mutableStateOf(false) }
     var showStockStopLossDialog by remember { mutableStateOf(false) }
+    var showLoanDefaultsDialog by remember { mutableStateOf(false) }
+    var showBusinessNameDialog by remember { mutableStateOf(false) }
+    var showSavingsReturnDialog by remember { mutableStateOf(false) }
+    var showTripSettingsDialog by remember { mutableStateOf(false) }
+    var showSplitMembersDialog by remember { mutableStateOf(false) }
+    var showRentalTargetsDialog by remember { mutableStateOf(false) }
     var showResetSettingsConfirm by remember { mutableStateOf(false) }
 
     var showCsvRangeDialog by remember { mutableStateOf(false) }
@@ -710,6 +723,95 @@ fun SettingsScreen(
                     )
                 }
             }
+        }
+
+        // Specialized Mode-Specific Settings
+        when (activeMode.specializedType) {
+            SpecializedModeType.LOAN_TRACKER -> item(key = "loan_settings_group") {
+                SettingsSectionCard(title = "Loan & EMI Defaults (${activeMode.name})") {
+                    SettingsRow(
+                        icon = Icons.Rounded.Percent,
+                        title = "Default Rate & Tenure",
+                        subtitle = "${String.format(Locale.ENGLISH, "%.2f", modeSettings.defaultInterestRatePercent)}% p.a. · ${modeSettings.defaultLoanTenureMonths} months",
+                        onClick = { showLoanDefaultsDialog = true },
+                        testTag = "settings_loan_defaults_row"
+                    )
+                }
+            }
+            SpecializedModeType.BUSINESS -> item(key = "business_settings_group") {
+                SettingsSectionCard(title = "Business & GST (${activeMode.name})") {
+                    SettingsRow(
+                        icon = Icons.Rounded.ReceiptLong,
+                        title = "Business / Shop Name",
+                        subtitle = modeSettings.businessName.ifBlank { "Tap to set display name" },
+                        onClick = { showBusinessNameDialog = true },
+                        testTag = "settings_business_name_row"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Percent,
+                        title = "Enable GST Calculations",
+                        subtitle = "Show GST slab picker & tax breakdown on entries",
+                        checked = modeSettings.gstEnabled,
+                        onCheckedChange = { onBusinessSettingsChange(null, it, null, null) },
+                        testTag = "settings_gst_enabled_toggle"
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.SwapVert,
+                        title = "Default Inter-State (IGST)",
+                        subtitle = "Use IGST instead of splitting equally into CGST + SGST",
+                        checked = modeSettings.gstInterState,
+                        onCheckedChange = { onBusinessSettingsChange(null, null, it, null) },
+                        testTag = "settings_gst_interstate_toggle"
+                    )
+                }
+            }
+            SpecializedModeType.SAVINGS_GOALS -> item(key = "savings_settings_group") {
+                SettingsSectionCard(title = "Savings Goals (${activeMode.name})") {
+                    SettingsRow(
+                        icon = Icons.Rounded.AutoGraph,
+                        title = "Default Expected Return %",
+                        subtitle = "${String.format(Locale.ENGLISH, "%.1f", modeSettings.defaultExpectedReturnPercent)}% p.a. for SIP projection",
+                        onClick = { showSavingsReturnDialog = true },
+                        testTag = "settings_savings_return_row"
+                    )
+                }
+            }
+            SpecializedModeType.TRIP_TRAVEL -> item(key = "trip_settings_group") {
+                SettingsSectionCard(title = "Trip & FX Settings (${activeMode.name})") {
+                    SettingsRow(
+                        icon = Icons.Rounded.Payments,
+                        title = "Budget, Currency & FX Rate",
+                        subtitle = "${MoneyFormatter.formatInr(modeSettings.tripBudgetPaise, trimZeroPaise = true)} · 1 ${modeSettings.tripCurrencyCode} = ₹${modeSettings.tripExchangeRate}",
+                        onClick = { showTripSettingsDialog = true },
+                        testTag = "settings_trip_defaults_row"
+                    )
+                }
+            }
+            SpecializedModeType.SPLIT_BILL -> item(key = "split_settings_group") {
+                SettingsSectionCard(title = "Split Bill Group (${activeMode.name})") {
+                    SettingsRow(
+                        icon = Icons.Rounded.Tune,
+                        title = "Default Group Members",
+                        subtitle = modeSettings.splitDefaultMembers,
+                        onClick = { showSplitMembersDialog = true },
+                        testTag = "settings_split_members_row"
+                    )
+                }
+            }
+            SpecializedModeType.RENTAL_PROPERTY -> item(key = "rental_settings_group") {
+                SettingsSectionCard(title = "Rental ROI Targets (${activeMode.name})") {
+                    SettingsRow(
+                        icon = Icons.Rounded.AutoGraph,
+                        title = "Target Cap Rate & CoC ROI",
+                        subtitle = "Cap ${modeSettings.targetCapRatePercent}% · CoC ${modeSettings.targetCashOnCashPercent}%",
+                        onClick = { showRentalTargetsDialog = true },
+                        testTag = "settings_rental_targets_row"
+                    )
+                }
+            }
+            else -> Unit
         }
 
         // Budget & Low Money Alerts (shown when budgets or alerts enabled in active mode)
@@ -1302,6 +1404,228 @@ fun SettingsScreen(
                 showStockStopLossDialog = false
             },
             onDismiss = { showStockStopLossDialog = false }
+        )
+    }
+
+    if (showLoanDefaultsDialog) {
+        var rateText by remember { mutableStateOf(String.format(Locale.ENGLISH, "%.2f", modeSettings.defaultInterestRatePercent)) }
+        var tenureText by remember { mutableStateOf(modeSettings.defaultLoanTenureMonths.toString()) }
+        AlertDialog(
+            onDismissRequest = { showLoanDefaultsDialog = false },
+            title = { Text("Default Loan Rate & Tenure") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = rateText,
+                        onValueChange = { rateText = it },
+                        label = { Text("Annual Interest Rate (%)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = tenureText,
+                        onValueChange = { tenureText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Default Tenure (months)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val rate = rateText.toDoubleOrNull()?.coerceIn(0.0, 60.0) ?: modeSettings.defaultInterestRatePercent
+                    val tenure = tenureText.toIntOrNull()?.coerceIn(1, 600) ?: modeSettings.defaultLoanTenureMonths
+                    onLoanDefaultsChange(rate, tenure)
+                    showLoanDefaultsDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLoanDefaultsDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showBusinessNameDialog) {
+        var nameText by remember { mutableStateOf(modeSettings.businessName) }
+        var gstText by remember { mutableStateOf(modeSettings.defaultGstRatePercent.toInt().toString()) }
+        AlertDialog(
+            onDismissRequest = { showBusinessNameDialog = false },
+            title = { Text("Business / Shop Details") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = nameText,
+                        onValueChange = { nameText = it },
+                        label = { Text("Business / Shop Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = gstText,
+                        onValueChange = { gstText = it },
+                        label = { Text("Default GST Slab (%)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val gst = gstText.toDoubleOrNull()?.coerceIn(0.0, 28.0) ?: modeSettings.defaultGstRatePercent
+                    onBusinessSettingsChange(nameText.trim(), null, null, gst)
+                    showBusinessNameDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBusinessNameDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showSavingsReturnDialog) {
+        var returnText by remember { mutableStateOf(String.format(Locale.ENGLISH, "%.1f", modeSettings.defaultExpectedReturnPercent)) }
+        AlertDialog(
+            onDismissRequest = { showSavingsReturnDialog = false },
+            title = { Text("Expected Annual Return (%)") },
+            text = {
+                OutlinedTextField(
+                    value = returnText,
+                    onValueChange = { returnText = it },
+                    label = { Text("Annual Return (% p.a.)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val pct = returnText.toDoubleOrNull()?.coerceIn(0.0, 50.0) ?: modeSettings.defaultExpectedReturnPercent
+                    onSavingsReturnChange(pct)
+                    showSavingsReturnDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSavingsReturnDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showTripSettingsDialog) {
+        var budgetText by remember { mutableStateOf(MoneyFormatter.paiseToEditableString(modeSettings.tripBudgetPaise)) }
+        var currencyText by remember { mutableStateOf(modeSettings.tripCurrencyCode) }
+        var fxText by remember { mutableStateOf(modeSettings.tripExchangeRate.toString()) }
+        AlertDialog(
+            onDismissRequest = { showTripSettingsDialog = false },
+            title = { Text("Trip Budget & FX Rate") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = budgetText,
+                        onValueChange = { budgetText = it },
+                        label = { Text("Total Trip Budget (₹)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = currencyText,
+                        onValueChange = { currencyText = it.uppercase().take(6) },
+                        label = { Text("Foreign Currency Code (e.g. USD, EUR)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = fxText,
+                        onValueChange = { fxText = it },
+                        label = { Text("1 Foreign Unit in ₹") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val budgetPaise = MoneyFormatter.parseRupeeInputToPaise(budgetText) ?: modeSettings.tripBudgetPaise
+                    val fx = fxText.toDoubleOrNull()?.coerceIn(0.001, 10000.0) ?: modeSettings.tripExchangeRate
+                    val code = currencyText.trim().ifBlank { "INR" }.uppercase()
+                    onTripSettingsChange(code, fx, budgetPaise)
+                    showTripSettingsDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTripSettingsDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showSplitMembersDialog) {
+        var membersText by remember { mutableStateOf(modeSettings.splitDefaultMembers) }
+        AlertDialog(
+            onDismissRequest = { showSplitMembersDialog = false },
+            title = { Text("Default Group Members") },
+            text = {
+                OutlinedTextField(
+                    value = membersText,
+                    onValueChange = { membersText = it },
+                    label = { Text("Names (comma-separated)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val cleaned = membersText.split(",").map { it.trim() }.filter { it.isNotBlank() }.joinToString(",")
+                        .ifBlank { "You,Friend 1,Friend 2" }
+                    onSplitMembersChange(cleaned)
+                    showSplitMembersDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSplitMembersDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showRentalTargetsDialog) {
+        var capText by remember { mutableStateOf(modeSettings.targetCapRatePercent.toString()) }
+        var cocText by remember { mutableStateOf(modeSettings.targetCashOnCashPercent.toString()) }
+        AlertDialog(
+            onDismissRequest = { showRentalTargetsDialog = false },
+            title = { Text("Target Rental ROI Metrics") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = capText,
+                        onValueChange = { capText = it },
+                        label = { Text("Target Cap Rate (%)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = cocText,
+                        onValueChange = { cocText = it },
+                        label = { Text("Target Cash-on-Cash ROI (%)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val cap = capText.toDoubleOrNull()?.coerceIn(0.5, 50.0) ?: modeSettings.targetCapRatePercent
+                    val coc = cocText.toDoubleOrNull()?.coerceIn(0.5, 100.0) ?: modeSettings.targetCashOnCashPercent
+                    onRentalTargetsChange(cap, coc)
+                    showRentalTargetsDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRentalTargetsDialog = false }) { Text("Cancel") }
+            }
         )
     }
 
