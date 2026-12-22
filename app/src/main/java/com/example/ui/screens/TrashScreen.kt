@@ -187,7 +187,7 @@ fun TrashScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = tx.description.ifBlank { category?.name ?: tx.type.label },
+                                        text = tx.displayTitle.ifBlank { category?.name ?: tx.type.label },
                                         style = MaterialTheme.typography.titleMedium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -270,7 +270,7 @@ fun TrashScreen(
             title = { Text("Delete Permanently?") },
             text = {
                 Text(
-                    "\"${tx.description.ifBlank { categoriesById[tx.categoryId]?.name ?: tx.type.label }}\" (${MoneyFormatter.formatInr(tx.amountPaise)}) will be permanently removed and cannot be restored."
+                    "\"${tx.displayTitle.ifBlank { categoriesById[tx.categoryId]?.name ?: tx.type.label }}\" (${MoneyFormatter.formatInr(tx.amountPaise)}) will be permanently removed and cannot be restored."
                 )
             },
             confirmButton = {

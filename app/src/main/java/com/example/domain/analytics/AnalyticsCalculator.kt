@@ -1215,12 +1215,13 @@ object AnalyticsCalculator {
         val q = filter.searchQuery.trim()
         val filtered = transactions.asSequence().filter { tx ->
             if (q.isNotEmpty()) {
+                val matchesTitle = tx.title.contains(q, ignoreCase = true)
                 val matchesDesc = tx.description.contains(q, ignoreCase = true)
                 val matchesNotes = tx.notes.contains(q, ignoreCase = true)
                 val matchesTags = tx.tags.contains(q, ignoreCase = true)
                 val matchesMethod = tx.displayPaymentMethodLabel.contains(q, ignoreCase = true)
                 val matchesBank = tx.bankName.contains(q, ignoreCase = true) || tx.bankKey.contains(q, ignoreCase = true)
-                if (!matchesDesc && !matchesNotes && !matchesTags && !matchesMethod && !matchesBank) return@filter false
+                if (!matchesTitle && !matchesDesc && !matchesNotes && !matchesTags && !matchesMethod && !matchesBank) return@filter false
             }
             if (filter.type != null && tx.type != filter.type) return@filter false
             if (filter.categoryId != null && tx.categoryId != filter.categoryId) return@filter false

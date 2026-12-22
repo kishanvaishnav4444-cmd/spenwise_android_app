@@ -241,7 +241,7 @@ fun HomeScreen(
                             } else {
                                 incomeTxs.map { tx ->
                                     DetailBreakdownRow(
-                                        label = tx.description.ifBlank { state.categoriesById[tx.categoryId]?.name ?: "Income" },
+                                        label = tx.displayTitle.ifBlank { state.categoriesById[tx.categoryId]?.name ?: "Income" },
                                         value = fmtHome(tx.amountPaise, plus = true),
                                         subtitle = DateUtils.formatDate(tx.timestampMillis, state.settings.dateFormat),
                                         valueColor = semantic.income,
@@ -263,7 +263,7 @@ fun HomeScreen(
                             } else {
                                 expTxs.map { tx ->
                                     DetailBreakdownRow(
-                                        label = tx.description.ifBlank { state.categoriesById[tx.categoryId]?.name ?: "Expense" },
+                                        label = tx.displayTitle.ifBlank { state.categoriesById[tx.categoryId]?.name ?: "Expense" },
                                         value = fmtHome(tx.amountPaise),
                                         subtitle = DateUtils.formatDate(tx.timestampMillis, state.settings.dateFormat),
                                         valueColor = semantic.expense,
@@ -286,7 +286,7 @@ fun HomeScreen(
                             } else {
                                 todayTxs.map { tx ->
                                     DetailBreakdownRow(
-                                        label = tx.description.ifBlank { state.categoriesById[tx.categoryId]?.name ?: tx.type.name },
+                                        label = tx.displayTitle.ifBlank { state.categoriesById[tx.categoryId]?.name ?: tx.type.name },
                                         value = fmtHome(tx.amountPaise),
                                         subtitle = DateUtils.formatTime(tx.timestampMillis),
                                         valueColor = if (tx.type == TransactionType.INCOME) semantic.income else semantic.expense,

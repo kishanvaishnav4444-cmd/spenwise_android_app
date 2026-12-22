@@ -513,7 +513,7 @@ fun TransactionRowItem(
         "-${MoneyFormatter.formatInr(transaction.amountPaise)}"
     }
 
-    val title = transaction.description.ifBlank { category?.name ?: transaction.type.label }
+    val title = transaction.displayTitle.ifBlank { category?.name ?: transaction.type.label }
     val subtitleParts = buildList {
         add(category?.name ?: "Uncategorized")
         add(transaction.displayPaymentWithBank)

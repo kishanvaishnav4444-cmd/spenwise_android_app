@@ -210,10 +210,10 @@ fun TransactionDetailScreen(
                         color = amountColor,
                         modifier = Modifier.testTag("detail_amount_text")
                     )
-                    if (transaction.description.isNotBlank()) {
+                    if (transaction.displayTitle.isNotBlank()) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = transaction.description,
+                            text = transaction.displayTitle,
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -286,6 +286,21 @@ fun TransactionDetailScreen(
                                 AssistChip(onClick = {}, label = { Text("#$tag") })
                             }
                         }
+                    }
+
+                    if (transaction.title.isNotBlank() && transaction.description.isNotBlank()) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = "Description",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = transaction.description,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
 
                     if (transaction.notes.isNotBlank()) {

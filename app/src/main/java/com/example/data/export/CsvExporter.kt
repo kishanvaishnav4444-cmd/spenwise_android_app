@@ -57,12 +57,17 @@ object CsvExporter {
             sb.append(escapeTextCell(timeStr)).append(',')
             sb.append(escapeTextCell(typeStr)).append(',')
             sb.append(escapeTextCell(categoryName)).append(',')
-            sb.append(escapeTextCell(tx.description)).append(',')
+            val exportedNotes = when {
+                tx.title.isNotBlank() && tx.description.isNotBlank() && tx.notes.isNotBlank() -> "${tx.description} | ${tx.notes}"
+                tx.title.isNotBlank() && tx.description.isNotBlank() -> tx.description
+                else -> tx.notes
+            }
+            sb.append(escapeTextCell(tx.displayTitle)).append(',')
             sb.append(plainAmount).append(',')
             sb.append(signedAmount).append(',')
             sb.append(escapeTextCell(methodStr)).append(',')
             sb.append(escapeTextCell(tx.tags)).append(',')
-            sb.append(escapeTextCell(tx.notes)).append("\r\n")
+            sb.append(escapeTextCell(exportedNotes)).append("\r\n")
         }
 
         if (includeSummaryRow && sorted.isNotEmpty()) {

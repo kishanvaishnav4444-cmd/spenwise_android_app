@@ -132,6 +132,9 @@ fun AddEditTransactionScreen(
     var selectedCategoryId by remember(existingTransaction?.id) {
         mutableStateOf(existingTransaction?.categoryId)
     }
+    var title by remember(existingTransaction?.id) {
+        mutableStateOf(existingTransaction?.title ?: "")
+    }
     var description by remember(existingTransaction?.id) {
         mutableStateOf(existingTransaction?.description ?: "")
     }
@@ -271,6 +274,7 @@ fun AddEditTransactionScreen(
             description = description.trim(),
             notes = "",
             type = type,
+            title = title.trim(),
             availableBalanceBeforeTxPaise = availableBeforeThisTx,
             lowBalanceThresholdPaise = settings.lowBalanceThresholdPaise,
             warnOnInsufficientBalance = settings.warnOnInsufficientBalance,
@@ -306,7 +310,8 @@ fun AddEditTransactionScreen(
             modeId = existingTransaction?.modeId ?: 1L,
             paymentMethodName = chosenMethod?.name ?: selectedMethodName,
             bankName = finalBankName,
-            bankKey = finalBankKey
+            bankKey = finalBankKey,
+            title = title.trim()
         )
 
         // If expense exceeds Available Balance (non-blocking mode), ask user to confirm
@@ -638,7 +643,41 @@ fun AddEditTransactionScreen(
                 }
             }
 
-            // Description
+            // Title (shown in transaction listing)
+            OutlinedTextField(
+                value = title,
+                onValueChange = {
+                    if (it.length <= ValidationUtils.MAX_TITLE_LENGTH) {
+                        title = it
+                        validation = validation.copy(titleError = null)
+                    }
+                },
+                label = { Text("Title") },
+                placeholder = {
+                    Text(
+                        if (type == TransactionType.INCOME) {
+                            "e.g. Monthly salary, Freelance payout"
+                        } else {
+                            "e.g. Swiggy dinner, Metro recharge, Rent"
+                        }
+                    )
+                },
+                supportingText = {
+                    Text(validation.titleError ?: "Shown in listing (${title.length} / ${ValidationUtils.MAX_TITLE_LENGTH})")
+                },
+                isError = validation.titleError != null,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Next
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tx_title_input"),
+                shape = RoundedCornerShape(14.dp)
+            )
+
+            // Description (optional detailed information)
             OutlinedTextField(
                 value = description,
                 onValueChange = {
@@ -647,13 +686,15 @@ fun AddEditTransactionScreen(
                         validation = validation.copy(descriptionError = null)
                     }
                 },
-                label = { Text("Description") },
-                placeholder = { Text("e.g. Swiggy dinner, Metro recharge, Monthly salary") },
+                label = { Text("Description (optional)") },
+                placeholder = { Text("Add detailed information if any") },
                 supportingText = {
-                    Text("${description.length} / ${ValidationUtils.MAX_DESCRIPTION_LENGTH}")
+                    Text(validation.descriptionError ?: "${description.length} / ${ValidationUtils.MAX_DESCRIPTION_LENGTH}")
                 },
                 isError = validation.descriptionError != null,
-                singleLine = true,
+                singleLine = false,
+                minLines = 2,
+                maxLines = 4,
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Sentences,
                     imeAction = ImeAction.Done

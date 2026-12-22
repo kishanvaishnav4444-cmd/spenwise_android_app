@@ -114,11 +114,15 @@ object PdfBillExporter {
                 dateLabel = DateUtils.formatDate(tx.timestampMillis, dateFormat, zoneId),
                 timeLabel = DateUtils.formatTime(tx.timestampMillis, zoneId),
                 categoryName = catName,
-                description = tx.description.ifBlank { catName },
-                paymentMethod = tx.paymentMethod.label,
+                description = tx.displayTitle.ifBlank { catName },
+                paymentMethod = tx.displayPaymentWithBank,
                 type = tx.type,
                 amountPaise = tx.amountPaise,
-                notes = tx.notes
+                notes = when {
+                    tx.title.isNotBlank() && tx.description.isNotBlank() && tx.notes.isNotBlank() -> "${tx.description} · ${tx.notes}"
+                    tx.title.isNotBlank() && tx.description.isNotBlank() -> tx.description
+                    else -> tx.notes
+                }
             )
         }
 

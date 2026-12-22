@@ -4,6 +4,7 @@ import com.example.domain.model.TransactionType
 import java.time.LocalDate
 
 object ValidationUtils {
+    const val MAX_TITLE_LENGTH = 80
     const val MAX_DESCRIPTION_LENGTH = 200
     const val MAX_NOTES_LENGTH = 1000
     const val MAX_CATEGORY_NAME_LENGTH = 40
@@ -14,6 +15,7 @@ object ValidationUtils {
     data class TransactionValidationResult(
         val amountError: String? = null,
         val categoryError: String? = null,
+        val titleError: String? = null,
         val descriptionError: String? = null,
         val notesError: String? = null,
         val balanceError: String? = null,
@@ -22,6 +24,7 @@ object ValidationUtils {
         val isValid: Boolean
             get() = amountError == null &&
                 categoryError == null &&
+                titleError == null &&
                 descriptionError == null &&
                 notesError == null &&
                 balanceError == null
@@ -33,6 +36,7 @@ object ValidationUtils {
         description: String,
         notes: String,
         type: TransactionType = TransactionType.EXPENSE,
+        title: String = "",
         availableBalanceBeforeTxPaise: Long? = null,
         lowBalanceThresholdPaise: Long = 0L,
         warnOnInsufficientBalance: Boolean = false,
@@ -49,6 +53,12 @@ object ValidationUtils {
 
         val categoryErr = if (categoryId == null || categoryId <= 0L) {
             "Please select a category"
+        } else {
+            null
+        }
+
+        val titleErr = if (title.length > MAX_TITLE_LENGTH) {
+            "Title must be at most $MAX_TITLE_LENGTH characters"
         } else {
             null
         }
@@ -101,6 +111,7 @@ object ValidationUtils {
         return TransactionValidationResult(
             amountError = amountErr,
             categoryError = categoryErr,
+            titleError = titleErr,
             descriptionError = descErr,
             notesError = notesErr,
             balanceError = balError,

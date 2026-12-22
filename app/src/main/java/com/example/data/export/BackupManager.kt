@@ -65,7 +65,8 @@ data class BackupTransactionDto(
     val notes: String,
     val tags: String,
     val createdAtMillis: Long,
-    val updatedAtMillis: Long
+    val updatedAtMillis: Long,
+    val title: String = ""
 )
 
 @JsonClass(generateAdapter = true)
@@ -169,7 +170,8 @@ object BackupManager {
                     notes = it.notes,
                     tags = it.tags,
                     createdAtMillis = it.createdAtMillis,
-                    updatedAtMillis = it.updatedAtMillis
+                    updatedAtMillis = it.updatedAtMillis,
+                    title = it.title
                 )
             },
             budgets = budgets.map {
@@ -256,6 +258,9 @@ object BackupManager {
             if (tx.categoryId !in categoryIds) {
                 return BackupParseResult.Invalid("Backup contains a transaction referencing a missing category.")
             }
+            if (tx.title.length > ValidationUtils.MAX_TITLE_LENGTH) {
+                return BackupParseResult.Invalid("Backup contains a transaction title exceeding ${ValidationUtils.MAX_TITLE_LENGTH} characters.")
+            }
             if (tx.description.length > ValidationUtils.MAX_DESCRIPTION_LENGTH) {
                 return BackupParseResult.Invalid("Backup contains a transaction description exceeding 200 characters.")
             }
@@ -274,7 +279,8 @@ object BackupManager {
                     notes = tx.notes,
                     tags = tx.tags,
                     createdAtMillis = tx.createdAtMillis,
-                    updatedAtMillis = tx.updatedAtMillis
+                    updatedAtMillis = tx.updatedAtMillis,
+                    title = tx.title
                 )
             )
         }

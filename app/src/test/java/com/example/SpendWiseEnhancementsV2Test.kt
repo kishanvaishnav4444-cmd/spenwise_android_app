@@ -120,6 +120,30 @@ class SpendWiseEnhancementsV2Test {
     }
 
     @Test
+    fun transactionEntity_displayTitleAndSearchPreferTitleWithFallback() {
+        val day = LocalDate.of(2025, 3, 10)
+        val titled = tx(1, 25000, day, description = "Detailed order notes from Swiggy").copy(title = "Dinner")
+        val legacy = tx(2, 15000, day, description = "Old grocery run")
+
+        assertEquals("Dinner", titled.displayTitle)
+        assertEquals("Old grocery run", legacy.displayTitle)
+
+        val searchByTitle = AnalyticsCalculator.filterAndSortTransactions(
+            listOf(titled, legacy),
+            TransactionFilter(searchQuery = "dinner"),
+            zone
+        )
+        assertEquals(listOf(1L), searchByTitle.map { it.id })
+
+        val searchByDesc = AnalyticsCalculator.filterAndSortTransactions(
+            listOf(titled, legacy),
+            TransactionFilter(searchQuery = "swiggy"),
+            zone
+        )
+        assertEquals(listOf(1L), searchByDesc.map { it.id })
+    }
+
+    @Test
     fun computeAnalytics_buildsDayOfWeekAndCumulativeBudgetSeries() {
         val cat = CategoryEntity(id = 1L, name = "Food", type = TransactionType.EXPENSE, iconKey = "restaurant", colorArgb = 0xFF00AA00)
         val anchor = LocalDate.of(2025, 4, 15) // April 2025 has 30 days

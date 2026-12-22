@@ -345,7 +345,7 @@ fun TransactionsScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .testTag("transactions_search_input"),
-            placeholder = { Text("Search description, bank, or payment method") },
+            placeholder = { Text("Search title, description, bank, or method") },
             leadingIcon = {
                 Icon(
                     Icons.Rounded.Search,
@@ -479,7 +479,7 @@ fun TransactionsScreen(
     }
 
     pendingDeleteTx?.let { tx ->
-        val label = tx.description.ifBlank { state.categoriesById[tx.categoryId]?.name ?: tx.type.label }
+        val label = tx.displayTitle.ifBlank { state.categoriesById[tx.categoryId]?.name ?: tx.type.label }
         AlertDialog(
             onDismissRequest = { pendingDeleteTx = null },
             title = { Text("Move to Trash?") },

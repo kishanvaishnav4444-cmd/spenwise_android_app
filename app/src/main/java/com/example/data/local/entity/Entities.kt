@@ -63,8 +63,12 @@ data class TransactionEntity(
     val bankName: String = "",
     val bankKey: String = "",
     val isDeleted: Boolean = false,
-    val deletedAtMillis: Long? = null
+    val deletedAtMillis: Long? = null,
+    val title: String = ""
 ) {
+    val displayTitle: String
+        get() = title.ifBlank { description }
+
     val displayPaymentMethodLabel: String
         get() = paymentMethodName.ifBlank { paymentMethod.label }
 
