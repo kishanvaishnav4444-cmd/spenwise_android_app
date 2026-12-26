@@ -732,8 +732,8 @@ fun SettingsScreen(
             SettingsSectionCard(title = "Sound Effects") {
                 SettingsToggleRow(
                     icon = Icons.Rounded.VolumeUp,
-                    title = "Expense & Income Chimes",
-                    subtitle = "Play default debit chime on expenses and credit chime on income",
+                    title = "Cash & Coin Transaction Sounds",
+                    subtitle = "Cash-out dispense sound for expenses · Cash register & coins for income",
                     checked = settings.transactionSoundsEnabled,
                     onCheckedChange = { enabled ->
                         onTransactionSoundsToggle(enabled)
@@ -745,7 +745,7 @@ fun SettingsScreen(
                 SettingsToggleRow(
                     icon = Icons.Rounded.TouchApp,
                     title = "Action & Alert Sounds",
-                    subtitle = "Play subtle sounds for saves, deletes, restores, and budget warnings",
+                    subtitle = "Coin tap for saves/restores, coin drop for deletes, register alert for budgets",
                     checked = settings.actionSoundsEnabled,
                     onCheckedChange = { enabled ->
                         onActionSoundsToggle(enabled)
@@ -757,7 +757,7 @@ fun SettingsScreen(
                 SettingsToggleRow(
                     icon = Icons.Rounded.NotificationsActive,
                     title = "Notification Sound",
-                    subtitle = "Use SpendWise's default chime for daily reminder notifications",
+                    subtitle = "Coin jingle & register bell for daily SpendWise reminder notifications",
                     checked = settings.notificationSoundEnabled,
                     onCheckedChange = { enabled ->
                         onNotificationSoundToggle(enabled)

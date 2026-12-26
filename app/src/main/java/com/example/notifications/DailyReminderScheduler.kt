@@ -26,8 +26,8 @@ import java.util.Locale
 
 object DailyReminderScheduler {
 
-    const val CHANNEL_ID_SOUND = "spendwise_daily_reminders_sound_v2"
-    const val CHANNEL_ID_SILENT = "spendwise_daily_reminders_silent_v2"
+    const val CHANNEL_ID_SOUND = "spendwise_daily_reminders_sound_v3"
+    const val CHANNEL_ID_SILENT = "spendwise_daily_reminders_silent_v3"
     const val CHANNEL_ID = CHANNEL_ID_SOUND
     const val ACTION_DAILY_REMINDER = "com.example.ACTION_SPENDWISE_DAILY_REMINDER"
     const val EXTRA_SLOT_INDEX = "slot_index"
@@ -122,6 +122,15 @@ object DailyReminderScheduler {
                     description = "Silent scheduled reminders to log expenses and income in SpendWise"
                     setSound(null, null)
                     enableVibration(false)
+                }
+
+                // Clean up obsolete channels so Android does not reuse older cached chime sounds
+                listOf(
+                    "spendwise_daily_reminders",
+                    "spendwise_daily_reminders_sound_v2",
+                    "spendwise_daily_reminders_silent_v2"
+                ).forEach { oldId ->
+                    runCatching { nm.deleteNotificationChannel(oldId) }
                 }
 
                 nm.createNotificationChannel(soundChannel)
