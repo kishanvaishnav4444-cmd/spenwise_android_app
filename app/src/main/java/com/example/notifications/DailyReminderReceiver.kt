@@ -23,7 +23,11 @@ class DailyReminderReceiver : BroadcastReceiver() {
                     DailyReminderScheduler.ACTION_DAILY_REMINDER -> {
                         if (settings.dailyReminderEnabled) {
                             val slot = intent.getIntExtra(DailyReminderScheduler.EXTRA_SLOT_INDEX, 0)
-                            DailyReminderScheduler.postReminderNotification(appContext, slotIndex = slot)
+                            DailyReminderScheduler.postReminderNotification(
+                                appContext,
+                                slotIndex = slot,
+                                soundEnabled = settings.notificationSoundEnabled
+                            )
                             DailyReminderScheduler.syncReminders(appContext, settings)
                         }
                     }

@@ -58,6 +58,26 @@ class SettingsDataStore(private val context: Context) {
         val DAILY_REMINDER_COUNT = intPreferencesKey("daily_reminder_count")
         val DAILY_REMINDER_TIMES = stringPreferencesKey("daily_reminder_times")
         val ACTIVE_MODE_ID = longPreferencesKey("active_mode_id")
+        val STORAGE_TREE_URI = stringPreferencesKey("storage_tree_uri")
+        val TRANSACTION_SOUNDS_ENABLED = booleanPreferencesKey("transaction_sounds_enabled")
+        val ACTION_SOUNDS_ENABLED = booleanPreferencesKey("action_sounds_enabled")
+        val NOTIFICATION_SOUND_ENABLED = booleanPreferencesKey("notification_sound_enabled")
+    }
+
+    val storageTreeUriFlow: Flow<String?> = context.spendWiseDataStore.data.map { prefs ->
+        prefs[Keys.STORAGE_TREE_URI]?.takeIf { it.isNotBlank() }
+    }
+
+    suspend fun getStorageTreeUriSnapshot(): String? = storageTreeUriFlow.first()
+
+    suspend fun setStorageTreeUri(uri: String?) {
+        context.spendWiseDataStore.edit { prefs ->
+            if (uri.isNullOrBlank()) {
+                prefs.remove(Keys.STORAGE_TREE_URI)
+            } else {
+                prefs[Keys.STORAGE_TREE_URI] = uri
+            }
+        }
     }
 
     val activeModeIdFlow: Flow<Long> = context.spendWiseDataStore.data.map { prefs ->
@@ -127,7 +147,10 @@ class SettingsDataStore(private val context: Context) {
             autoArchiveEnabled = prefs[Keys.AUTO_ARCHIVE_ENABLED] ?: true,
             dailyReminderEnabled = prefs[Keys.DAILY_REMINDER_ENABLED] ?: false,
             dailyReminderCount = reminderCount,
-            dailyReminderTimes = parsedTimes
+            dailyReminderTimes = parsedTimes,
+            transactionSoundsEnabled = prefs[Keys.TRANSACTION_SOUNDS_ENABLED] ?: true,
+            actionSoundsEnabled = prefs[Keys.ACTION_SOUNDS_ENABLED] ?: true,
+            notificationSoundEnabled = prefs[Keys.NOTIFICATION_SOUND_ENABLED] ?: true
         )
     }
 
@@ -227,6 +250,18 @@ class SettingsDataStore(private val context: Context) {
         }
     }
 
+    suspend fun setTransactionSoundsEnabled(enabled: Boolean) {
+        context.spendWiseDataStore.edit { it[Keys.TRANSACTION_SOUNDS_ENABLED] = enabled }
+    }
+
+    suspend fun setActionSoundsEnabled(enabled: Boolean) {
+        context.spendWiseDataStore.edit { it[Keys.ACTION_SOUNDS_ENABLED] = enabled }
+    }
+
+    suspend fun setNotificationSoundEnabled(enabled: Boolean) {
+        context.spendWiseDataStore.edit { it[Keys.NOTIFICATION_SOUND_ENABLED] = enabled }
+    }
+
     suspend fun applyRestoredSettings(settings: AppSettings) {
         context.spendWiseDataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = settings.themeMode.name
@@ -251,6 +286,9 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.DAILY_REMINDER_ENABLED] = settings.dailyReminderEnabled
             prefs[Keys.DAILY_REMINDER_COUNT] = settings.dailyReminderCount.coerceIn(1, 4)
             prefs[Keys.DAILY_REMINDER_TIMES] = settings.dailyReminderTimes.joinToString(",")
+            prefs[Keys.TRANSACTION_SOUNDS_ENABLED] = settings.transactionSoundsEnabled
+            prefs[Keys.ACTION_SOUNDS_ENABLED] = settings.actionSoundsEnabled
+            prefs[Keys.NOTIFICATION_SOUND_ENABLED] = settings.notificationSoundEnabled
             if (settings.lastBackupTimestampMillis != null) {
                 prefs[Keys.LAST_BACKUP_MILLIS] = settings.lastBackupTimestampMillis
             }
@@ -260,9 +298,13 @@ class SettingsDataStore(private val context: Context) {
     suspend fun resetPreferencesPreserveBackupTimestamp() {
         context.spendWiseDataStore.edit { prefs ->
             val lastBackup = prefs[Keys.LAST_BACKUP_MILLIS]
+            val storageUri = prefs[Keys.STORAGE_TREE_URI]
             prefs.clear()
             if (lastBackup != null) {
                 prefs[Keys.LAST_BACKUP_MILLIS] = lastBackup
+            }
+            if (storageUri != null) {
+                prefs[Keys.STORAGE_TREE_URI] = storageUri
             }
         }
     }

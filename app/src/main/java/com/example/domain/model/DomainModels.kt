@@ -189,7 +189,10 @@ data class AppSettings(
     val autoArchiveEnabled: Boolean = true,
     val dailyReminderEnabled: Boolean = false,
     val dailyReminderCount: Int = 1,
-    val dailyReminderTimes: List<String> = DEFAULT_REMINDER_TIMES
+    val dailyReminderTimes: List<String> = DEFAULT_REMINDER_TIMES,
+    val transactionSoundsEnabled: Boolean = true,
+    val actionSoundsEnabled: Boolean = true,
+    val notificationSoundEnabled: Boolean = true
 ) {
     companion object {
         const val DEFAULT_LOW_BALANCE_THRESHOLD_PAISE: Long = 200_000L // ₹2,000.00

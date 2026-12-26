@@ -109,6 +109,15 @@ data class BudgetProgress(
     val effectiveTotalPaise: Long = budget.limitPaise + incomeAddedPaise
 )
 
+data class CategoryAllocationSummary(
+    val monthlyBudgetPaise: Long,
+    val totalAllocatedPaise: Long,
+    val unallocatedPaise: Long // monthlyBudgetPaise - totalAllocatedPaise
+) {
+    val isOverAllocated: Boolean get() = unallocatedPaise < 0L
+    val overByPaise: Long get() = if (unallocatedPaise < 0L) -unallocatedPaise else 0L
+}
+
 data class TransactionDayGroup(
     val date: LocalDate,
     val headerLabel: String,
@@ -370,6 +379,36 @@ object AnalyticsCalculator {
             alertState = state,
             incomeAddedPaise = incomeAdded,
             effectiveTotalPaise = effectiveTotal
+        )
+    }
+
+    /**
+     * Computes how category budgets allocate against the overall monthly budget.
+     * Pass [pendingCategoryId] and [pendingLimitPaise] to preview adding or updating
+     * a category budget before persisting it.
+     */
+    fun calculateCategoryAllocation(
+        monthlyBudgetPaise: Long,
+        categoryBudgets: List<BudgetEntity>,
+        pendingCategoryId: Long? = null,
+        pendingLimitPaise: Long? = null
+    ): CategoryAllocationSummary {
+        val catOnly = categoryBudgets.filter { it.categoryId != BudgetEntity.OVERALL_CATEGORY_ID }
+        val isPendingCategory = pendingCategoryId != null && pendingCategoryId != BudgetEntity.OVERALL_CATEGORY_ID
+        val sumWithoutPending = if (isPendingCategory) {
+            catOnly.filter { it.categoryId != pendingCategoryId }.sumOf { it.limitPaise }
+        } else {
+            catOnly.sumOf { it.limitPaise }
+        }
+        val totalAllocated = if (isPendingCategory && pendingLimitPaise != null) {
+            sumWithoutPending + pendingLimitPaise
+        } else {
+            sumWithoutPending
+        }
+        return CategoryAllocationSummary(
+            monthlyBudgetPaise = monthlyBudgetPaise,
+            totalAllocatedPaise = totalAllocated,
+            unallocatedPaise = monthlyBudgetPaise - totalAllocated
         )
     }
 

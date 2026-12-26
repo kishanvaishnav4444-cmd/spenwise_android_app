@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.audio.AppSoundEffect
 import com.example.data.export.BackupManager
 import com.example.data.export.BackupParseResult
 import com.example.data.export.MonthlyArchiveSummary
@@ -72,6 +73,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -94,6 +96,8 @@ sealed interface UiEvent {
         val undoTransaction: TransactionEntity? = null,
         val tone: ToastTone = ToastTone.SUCCESS
     ) : UiEvent
+
+    data class PlaySound(val effect: AppSoundEffect) : UiEvent
 }
 
 private fun defaultCustomStartDate(today: LocalDate = LocalDate.now()): LocalDate =
@@ -216,6 +220,17 @@ class SpendWiseViewModel(
 
     private val _uiEvents = MutableSharedFlow<UiEvent>(extraBufferCapacity = 8)
     val uiEvents: SharedFlow<UiEvent> = _uiEvents.asSharedFlow()
+
+    private val storageTreeUriState: StateFlow<String?> = repository.storageTreeUriFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, STORAGE_URI_UNLOADED)
+
+    val storageTreeUriLoaded: StateFlow<Boolean> = storageTreeUriState
+        .map { it != STORAGE_URI_UNLOADED }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val storageTreeUri: StateFlow<String?> = storageTreeUriState
+        .map { it?.takeIf { value -> value != STORAGE_URI_UNLOADED } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val loadedSettings: StateFlow<AppSettings?> = repository.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -1046,8 +1061,15 @@ class SpendWiseViewModel(
             val isNew = entity.id == 0L
             if (isNew) {
                 repository.insertTransaction(entity)
+                val effect = if (entity.type == TransactionType.INCOME) {
+                    AppSoundEffect.INCOME_CREDIT
+                } else {
+                    AppSoundEffect.EXPENSE_DEBIT
+                }
+                _uiEvents.emit(UiEvent.PlaySound(effect))
             } else {
                 repository.updateTransaction(entity)
+                _uiEvents.emit(UiEvent.PlaySound(AppSoundEffect.ACTION_SAVE))
             }
             _uiEvents.emit(
                 UiEvent.ShowSnackbar(
@@ -1062,6 +1084,7 @@ class SpendWiseViewModel(
     fun deleteTransactionWithUndo(entity: TransactionEntity) {
         viewModelScope.launch {
             repository.softDeleteTransaction(entity.id)
+            _uiEvents.emit(UiEvent.PlaySound(AppSoundEffect.DELETE))
             _uiEvents.emit(
                 UiEvent.ShowSnackbar(
                     message = "Moved to Trash",
@@ -1076,6 +1099,7 @@ class SpendWiseViewModel(
     fun undoDeleteTransaction(entity: TransactionEntity) {
         viewModelScope.launch {
             repository.restoreTransaction(entity.id)
+            _uiEvents.emit(UiEvent.PlaySound(AppSoundEffect.ACTION_SAVE))
             _uiEvents.emit(UiEvent.ShowSnackbar("Transaction restored", tone = ToastTone.SUCCESS))
         }
     }
@@ -1083,6 +1107,7 @@ class SpendWiseViewModel(
     fun restoreTransaction(entity: TransactionEntity) {
         viewModelScope.launch {
             repository.restoreTransaction(entity.id)
+            _uiEvents.emit(UiEvent.PlaySound(AppSoundEffect.ACTION_SAVE))
             _uiEvents.emit(UiEvent.ShowSnackbar("Transaction restored", tone = ToastTone.SUCCESS))
         }
     }
@@ -1090,6 +1115,7 @@ class SpendWiseViewModel(
     fun deleteTransactionPermanently(entity: TransactionEntity, onDeleted: () -> Unit = {}) {
         viewModelScope.launch {
             repository.deleteTransaction(entity)
+            _uiEvents.emit(UiEvent.PlaySound(AppSoundEffect.DELETE))
             _uiEvents.emit(UiEvent.ShowSnackbar("Transaction permanently deleted", tone = ToastTone.INFO))
             onDeleted()
         }
@@ -1098,6 +1124,7 @@ class SpendWiseViewModel(
     fun emptyTrash() {
         viewModelScope.launch {
             repository.emptyTrashForActiveMode()
+            _uiEvents.emit(UiEvent.PlaySound(AppSoundEffect.DELETE))
             _uiEvents.emit(UiEvent.ShowSnackbar("Trash emptied", tone = ToastTone.INFO))
         }
     }
@@ -1245,6 +1272,7 @@ class SpendWiseViewModel(
     fun saveBudget(year: Int, month: Int, categoryId: Long, limitPaise: Long) {
         viewModelScope.launch {
             repository.upsertBudget(year, month, categoryId, limitPaise)
+            _uiEvents.emit(UiEvent.PlaySound(AppSoundEffect.ACTION_SAVE))
             _uiEvents.emit(UiEvent.ShowSnackbar("Budget saved"))
         }
     }
@@ -1252,6 +1280,7 @@ class SpendWiseViewModel(
     fun deleteBudget(budgetId: Long) {
         viewModelScope.launch {
             repository.deleteBudget(budgetId)
+            _uiEvents.emit(UiEvent.PlaySound(AppSoundEffect.DELETE))
             _uiEvents.emit(UiEvent.ShowSnackbar("Budget removed", tone = ToastTone.INFO))
         }
     }
@@ -1409,6 +1438,22 @@ class SpendWiseViewModel(
             repository.setBiometricLockEnabled(enabled)
             _uiEvents.emit(UiEvent.ShowSnackbar(if (enabled) "App lock enabled" else "App lock disabled"))
         }
+    }
+
+    fun setStorageTreeUri(uri: String?) {
+        viewModelScope.launch { repository.setStorageTreeUri(uri) }
+    }
+
+    fun setTransactionSoundsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setTransactionSoundsEnabled(enabled) }
+    }
+
+    fun setActionSoundsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setActionSoundsEnabled(enabled) }
+    }
+
+    fun setNotificationSoundEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setNotificationSoundEnabled(enabled) }
     }
 
     fun setLowBalanceThresholdPaise(paise: Long) {
@@ -1660,6 +1705,10 @@ class SpendWiseViewModel(
             }
             throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
         }
+    }
+
+    companion object {
+        private const val STORAGE_URI_UNLOADED = "__SPENDWISE_STORAGE_URI_UNLOADED__"
     }
 }
 

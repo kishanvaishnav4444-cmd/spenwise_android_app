@@ -62,6 +62,8 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
@@ -142,6 +144,8 @@ import com.example.domain.model.ThemePalette
 import com.example.domain.model.TransactionType
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
+import com.example.audio.AppSoundEffect
+import com.example.audio.LocalSpendWiseSoundPlayer
 import com.example.domain.util.ValidationUtils
 import com.example.notifications.DailyReminderScheduler
 import com.example.ui.theme.SpendWiseThemeExtras
@@ -205,6 +209,9 @@ fun SettingsScreen(
     onSplitMembersChange: (String) -> Unit = {},
     onRentalTargetsChange: (Double, Double) -> Unit = { _, _ -> },
     onDailyReminderConfigChange: (enabled: Boolean, count: Int, times: List<String>) -> Unit,
+    onTransactionSoundsToggle: (Boolean) -> Unit = {},
+    onActionSoundsToggle: (Boolean) -> Unit = {},
+    onNotificationSoundToggle: (Boolean) -> Unit = {},
     onResetSettings: () -> Unit,
     onOpenCategories: () -> Unit,
     onOpenPaymentMethods: () -> Unit = {},
@@ -230,6 +237,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val soundPlayer = LocalSpendWiseSoundPlayer.current
     val semantic = SpendWiseThemeExtras.colors
     val isDarkPreview = when (settings.themeMode) {
         ThemeMode.LIGHT -> false
@@ -303,7 +311,11 @@ fun SettingsScreen(
                     onDailyReminderConfigChange(true, settings.dailyReminderCount, activeTimes)
                 }
                 "test" -> {
-                    val sent = DailyReminderScheduler.postReminderNotification(context, isTest = true)
+                    val sent = DailyReminderScheduler.postReminderNotification(
+                        context,
+                        isTest = true,
+                        soundEnabled = settings.notificationSoundEnabled
+                    )
                     onShowMessage(
                         if (sent) "Test reminder notification sent"
                         else "Could not post notification — check Android notification settings"
@@ -711,6 +723,47 @@ fun SettingsScreen(
                     subtitle = "${settings.dailyReminderCount} time${if (settings.dailyReminderCount == 1) "" else "s"} a day · $formattedTimes",
                     onClick = { showReminderScheduleDialog = true },
                     testTag = "settings_reminder_schedule_row"
+                )
+            }
+        }
+
+        // Default App Sounds (ON/OFF toggles only)
+        item(key = "sound_effects_group") {
+            SettingsSectionCard(title = "Sound Effects") {
+                SettingsToggleRow(
+                    icon = Icons.Rounded.VolumeUp,
+                    title = "Expense & Income Chimes",
+                    subtitle = "Play default debit chime on expenses and credit chime on income",
+                    checked = settings.transactionSoundsEnabled,
+                    onCheckedChange = { enabled ->
+                        onTransactionSoundsToggle(enabled)
+                        if (enabled) soundPlayer?.playPreview(AppSoundEffect.INCOME_CREDIT)
+                    },
+                    testTag = "settings_transaction_sounds_switch"
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsToggleRow(
+                    icon = Icons.Rounded.TouchApp,
+                    title = "Action & Alert Sounds",
+                    subtitle = "Play subtle sounds for saves, deletes, restores, and budget warnings",
+                    checked = settings.actionSoundsEnabled,
+                    onCheckedChange = { enabled ->
+                        onActionSoundsToggle(enabled)
+                        if (enabled) soundPlayer?.playPreview(AppSoundEffect.ACTION_SAVE)
+                    },
+                    testTag = "settings_action_sounds_switch"
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsToggleRow(
+                    icon = Icons.Rounded.NotificationsActive,
+                    title = "Notification Sound",
+                    subtitle = "Use SpendWise's default chime for daily reminder notifications",
+                    checked = settings.notificationSoundEnabled,
+                    onCheckedChange = { enabled ->
+                        onNotificationSoundToggle(enabled)
+                        if (enabled) soundPlayer?.playPreview(AppSoundEffect.NOTIFICATION)
+                    },
+                    testTag = "settings_notification_sound_switch"
                 )
             }
         }
@@ -1305,7 +1358,11 @@ fun SettingsScreen(
                 ) {
                     requestNotificationPermission("test")
                 } else {
-                    val sent = DailyReminderScheduler.postReminderNotification(context, isTest = true)
+                    val sent = DailyReminderScheduler.postReminderNotification(
+                        context,
+                        isTest = true,
+                        soundEnabled = settings.notificationSoundEnabled
+                    )
                     onShowMessage(
                         if (sent) "Test reminder notification sent"
                         else "Could not post notification — check Android notification settings"

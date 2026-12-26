@@ -82,6 +82,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.audio.AppSoundEffect
+import com.example.audio.LocalSpendWiseSoundPlayer
 import com.example.data.local.entity.AppModeEntity
 import com.example.data.local.entity.StockEntryEntity
 import com.example.data.local.entity.TransactionEntity
@@ -262,6 +264,7 @@ fun SpendWiseRootApp(
     val enabledBanks by viewModel.enabledBanks.collectAsStateWithLifecycle()
     val monthlyArchives by viewModel.monthlyArchives.collectAsStateWithLifecycle()
     val dbStats by viewModel.dbStats.collectAsStateWithLifecycle()
+    val soundPlayer = LocalSpendWiseSoundPlayer.current
 
     var previousRoute by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(currentRoute) {
@@ -293,6 +296,9 @@ fun SpendWiseRootApp(
                         undoTransaction = event.undoTransaction,
                         tone = event.tone
                     )
+                }
+                is UiEvent.PlaySound -> {
+                    soundPlayer?.play(event.effect, viewModel.settings.value)
                 }
             }
         }
@@ -617,6 +623,9 @@ fun SpendWiseRootApp(
                                 onSaveBudget = viewModel::saveBudget,
                                 onDeleteBudget = viewModel::deleteBudget,
                                 onCopyLastMonth = viewModel::copyLastMonthBudgets,
+                                onOverBudgetWarning = {
+                                    soundPlayer?.play(AppSoundEffect.BUDGET_WARNING, viewModel.settings.value)
+                                },
                                 bottomContentPadding = tabBottomContentPadding
                             )
                         }
@@ -665,6 +674,9 @@ fun SpendWiseRootApp(
                                 onSplitMembersChange = viewModel::setSplitDefaultMembers,
                                 onRentalTargetsChange = viewModel::setRentalTargets,
                                 onDailyReminderConfigChange = viewModel::setDailyReminderConfig,
+                                onTransactionSoundsToggle = viewModel::setTransactionSoundsEnabled,
+                                onActionSoundsToggle = viewModel::setActionSoundsEnabled,
+                                onNotificationSoundToggle = viewModel::setNotificationSoundEnabled,
                                 onResetSettings = viewModel::resetSettingsToDefaults,
                                 onOpenCategories = { navController.navigate(SpendWiseRoutes.CATEGORIES) },
                                 onOpenPaymentMethods = { navController.navigate(SpendWiseRoutes.PAYMENT_METHODS) },

@@ -46,7 +46,10 @@ data class BackupSettingsDto(
     val autoArchiveEnabled: Boolean = true,
     val dailyReminderEnabled: Boolean = false,
     val dailyReminderCount: Int = 1,
-    val dailyReminderTimes: List<String> = AppSettings.DEFAULT_REMINDER_TIMES
+    val dailyReminderTimes: List<String> = AppSettings.DEFAULT_REMINDER_TIMES,
+    val transactionSoundsEnabled: Boolean = true,
+    val actionSoundsEnabled: Boolean = true,
+    val notificationSoundEnabled: Boolean = true
 )
 
 @JsonClass(generateAdapter = true)
@@ -156,7 +159,10 @@ object BackupManager {
                 autoArchiveEnabled = settings.autoArchiveEnabled,
                 dailyReminderEnabled = settings.dailyReminderEnabled,
                 dailyReminderCount = settings.dailyReminderCount,
-                dailyReminderTimes = settings.dailyReminderTimes
+                dailyReminderTimes = settings.dailyReminderTimes,
+                transactionSoundsEnabled = settings.transactionSoundsEnabled,
+                actionSoundsEnabled = settings.actionSoundsEnabled,
+                notificationSoundEnabled = settings.notificationSoundEnabled
             ),
             categories = categories.map {
                 BackupCategoryDto(
@@ -370,7 +376,10 @@ object BackupManager {
                     autoArchiveEnabled = payload.settings.autoArchiveEnabled,
                     dailyReminderEnabled = payload.settings.dailyReminderEnabled,
                     dailyReminderCount = payload.settings.dailyReminderCount.coerceIn(1, 4),
-                    dailyReminderTimes = safeTimes
+                    dailyReminderTimes = safeTimes,
+                    transactionSoundsEnabled = payload.settings.transactionSoundsEnabled,
+                    actionSoundsEnabled = payload.settings.actionSoundsEnabled,
+                    notificationSoundEnabled = payload.settings.notificationSoundEnabled
                 ),
                 categories = categories,
                 transactions = transactions,

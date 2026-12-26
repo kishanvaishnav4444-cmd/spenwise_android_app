@@ -73,6 +73,7 @@ class SpendWiseRepository(
 
     val modes: Flow<List<AppModeEntity>> = appModeDao.observeAll()
     val activeModeId: Flow<Long> = settingsDataStore.activeModeIdFlow
+    val storageTreeUriFlow: Flow<String?> = settingsDataStore.storageTreeUriFlow
 
     val activeMode: Flow<AppModeEntity> = combine(modes, activeModeId) { allModes, selectedId ->
         allModes.firstOrNull { it.id == selectedId }
@@ -824,6 +825,11 @@ class SpendWiseRepository(
         settingsDataStore.setDailyReminderConfig(enabled, count, times)
         onRemindersChanged(settingsDataStore.getSnapshot())
     }
+
+    suspend fun setStorageTreeUri(uri: String?) = settingsDataStore.setStorageTreeUri(uri)
+    suspend fun setTransactionSoundsEnabled(enabled: Boolean) = settingsDataStore.setTransactionSoundsEnabled(enabled)
+    suspend fun setActionSoundsEnabled(enabled: Boolean) = settingsDataStore.setActionSoundsEnabled(enabled)
+    suspend fun setNotificationSoundEnabled(enabled: Boolean) = settingsDataStore.setNotificationSoundEnabled(enabled)
 
     suspend fun restoreMissingDefaults(): Int {
         var restoredCount = 0

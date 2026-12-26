@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +50,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.audio.LocalSpendWiseSoundPlayer
+import com.example.audio.SpendWiseSoundPlayer
 import com.example.data.export.MonthlyArchiveManager
 import com.example.data.local.SpendWiseDatabase
 import com.example.data.preferences.SettingsDataStore
@@ -64,7 +67,9 @@ import com.example.notifications.DailyReminderScheduler
 import com.example.ui.components.SpendWiseLogoBadge
 import com.example.ui.navigation.SpendWiseRootApp
 import com.example.ui.security.AppLockScreen
+import com.example.ui.security.AppPermissionsHelper
 import com.example.ui.security.BiometricHelper
+import com.example.ui.security.RequiredPermissionsScreen
 import com.example.ui.theme.SpendWiseTheme
 import com.example.ui.theme.SpendWiseThemeExtras
 import com.example.ui.viewmodel.SpendWiseViewModel
@@ -77,6 +82,7 @@ import kotlin.math.roundToInt
 class MainActivity : FragmentActivity() {
 
     private val pendingDestination = MutableStateFlow<String?>(null)
+    private var soundPlayer: SpendWiseSoundPlayer? = null
 
     private val viewModel: SpendWiseViewModel by viewModels {
         val db = SpendWiseDatabase.getInstance(applicationContext)
@@ -106,17 +112,27 @@ class MainActivity : FragmentActivity() {
         captureIntentDestination(intent)
         SpendWiseWidgetUpdater.requestUpdate(applicationContext)
         DailyReminderScheduler.ensureNotificationChannel(applicationContext)
+        val player = SpendWiseSoundPlayer(applicationContext)
+        soundPlayer = player
 
         val canUseBiometric = BiometricHelper.canAuthenticate(this)
 
         setContent {
             val loadedSettings by viewModel.loadedSettings.collectAsStateWithLifecycle()
+            val storageTreeUri by viewModel.storageTreeUri.collectAsStateWithLifecycle()
+            val storageUriLoaded by viewModel.storageTreeUriLoaded.collectAsStateWithLifecycle()
             val pendingRoute by pendingDestination.collectAsStateWithLifecycle()
             var isUnlocked by rememberSaveable { mutableStateOf(false) }
             var lockError by rememberSaveable { mutableStateOf<String?>(null) }
             var splashFinished by rememberSaveable { mutableStateOf(false) }
+            var folderAccessGranted by remember(storageTreeUri, storageUriLoaded) {
+                mutableStateOf(
+                    storageUriLoaded && AppPermissionsHelper.hasFolderAccess(this@MainActivity, storageTreeUri)
+                )
+            }
 
             val activeSettings = loadedSettings
+            val startupReady = activeSettings != null && storageUriLoaded
 
             LaunchedEffect(activeSettings) {
                 if (activeSettings != null && activeSettings.dailyReminderEnabled) {
@@ -143,8 +159,8 @@ class MainActivity : FragmentActivity() {
                 )
             }
 
-            LaunchedEffect(needsLock, splashFinished) {
-                if (needsLock && splashFinished) {
+            LaunchedEffect(needsLock, splashFinished, folderAccessGranted) {
+                if (needsLock && splashFinished && folderAccessGranted) {
                     triggerAuth()
                 }
             }
@@ -188,40 +204,59 @@ class MainActivity : FragmentActivity() {
                 fontSizeOption = activeSettings?.fontSize ?: FontSizeOption.NORMAL,
                 iconPack = activeSettings?.iconPack ?: IconPackOption.ROUNDED
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
-                ) {
-                    if (activeSettings != null && splashFinished) {
-                        if (needsLock) {
-                            AppLockScreen(
-                                errorMessage = lockError,
-                                onUnlockClick = { triggerAuth() }
-                            )
-                        } else {
-                            SpendWiseRootApp(
-                                viewModel = viewModel,
-                                canUseBiometricLock = canUseBiometric,
-                                pendingDestination = pendingRoute,
-                                onConsumePendingDestination = { pendingDestination.value = null }
+                CompositionLocalProvider(LocalSpendWiseSoundPlayer provides player) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                    ) {
+                        if (startupReady && splashFinished) {
+                            if (!folderAccessGranted) {
+                                RequiredPermissionsScreen(
+                                    savedStorageTreeUri = storageTreeUri,
+                                    onStorageFolderGranted = { uri ->
+                                        viewModel.setStorageTreeUri(uri)
+                                        folderAccessGranted = true
+                                    },
+                                    onContinueToApp = {
+                                        folderAccessGranted = true
+                                    }
+                                )
+                            } else if (needsLock) {
+                                AppLockScreen(
+                                    errorMessage = lockError,
+                                    onUnlockClick = { triggerAuth() }
+                                )
+                            } else {
+                                SpendWiseRootApp(
+                                    viewModel = viewModel,
+                                    canUseBiometricLock = canUseBiometric,
+                                    pendingDestination = pendingRoute,
+                                    onConsumePendingDestination = { pendingDestination.value = null }
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = !splashFinished || !startupReady,
+                            enter = fadeIn(tween(150)),
+                            exit = fadeOut(tween(340)) + scaleOut(targetScale = 1.06f, animationSpec = tween(340))
+                        ) {
+                            SpendWiseStartupSplash(
+                                settingsReady = startupReady,
+                                onAnimationComplete = { splashFinished = true }
                             )
                         }
-                    }
-
-                    AnimatedVisibility(
-                        visible = !splashFinished || activeSettings == null,
-                        enter = fadeIn(tween(150)),
-                        exit = fadeOut(tween(340)) + scaleOut(targetScale = 1.06f, animationSpec = tween(340))
-                    ) {
-                        SpendWiseStartupSplash(
-                            settingsReady = activeSettings != null,
-                            onAnimationComplete = { splashFinished = true }
-                        )
                     }
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        soundPlayer?.release()
+        soundPlayer = null
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

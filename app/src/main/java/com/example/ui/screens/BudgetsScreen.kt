@@ -71,6 +71,7 @@ import com.example.data.local.entity.CategoryEntity
 import com.example.domain.analytics.AnalyticsCalculator
 import com.example.domain.analytics.BudgetAlertState
 import com.example.domain.analytics.BudgetProgress
+import com.example.domain.analytics.CategoryAllocationSummary
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
 import com.example.domain.util.ValidationUtils
@@ -90,6 +91,15 @@ private data class BudgetEditTarget(
     val currentLimitPaise: Long?
 )
 
+private data class PendingOverBudgetSave(
+    val categoryId: Long,
+    val categoryName: String,
+    val limitPaise: Long,
+    val overByPaise: Long,
+    val monthlyBudgetPaise: Long,
+    val totalAllocatedPaise: Long
+)
+
 @Composable
 fun BudgetsScreen(
     state: BudgetsUiState,
@@ -98,12 +108,14 @@ fun BudgetsScreen(
     onSaveBudget: (year: Int, month: Int, categoryId: Long, limitPaise: Long) -> Unit,
     onDeleteBudget: (Long) -> Unit,
     onCopyLastMonth: () -> Unit,
+    onOverBudgetWarning: () -> Unit = {},
     bottomContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
     var editTarget by remember { mutableStateOf<BudgetEditTarget?>(null) }
     var showAddCategoryBudgetDialog by remember { mutableStateOf(false) }
     var budgetToDelete by remember { mutableStateOf<BudgetProgress?>(null) }
+    var pendingOverBudgetSave by remember { mutableStateOf<PendingOverBudgetSave?>(null) }
     var detailPayload by remember { mutableStateOf<MetricDetailPayload?>(null) }
     val semantic = SpendWiseThemeExtras.colors
 
@@ -113,7 +125,48 @@ fun BudgetsScreen(
     val unbudgetedCategories = remember(state.expenseCategories, existingBudgetCatIds) {
         state.expenseCategories.filter { it.id !in existingBudgetCatIds }
     }
+    val categoryBudgetEntities = remember(state.categoryBudgets) {
+        state.categoryBudgets.map { it.budget }
+    }
+    val allocationSummary = remember(state.overallBudget, categoryBudgetEntities) {
+        state.overallBudget?.let { overall ->
+            AnalyticsCalculator.calculateCategoryAllocation(
+                monthlyBudgetPaise = overall.budget.limitPaise,
+                categoryBudgets = categoryBudgetEntities
+            )
+        }
+    }
     val noBudgetsSetYet = state.overallBudget == null && state.categoryBudgets.isEmpty()
+
+    fun attemptSaveBudget(categoryId: Long, categoryName: String, limitPaise: Long) {
+        val overall = state.overallBudget
+        if (categoryId != BudgetEntity.OVERALL_CATEGORY_ID && overall != null) {
+            val projected = AnalyticsCalculator.calculateCategoryAllocation(
+                monthlyBudgetPaise = overall.budget.limitPaise,
+                categoryBudgets = categoryBudgetEntities,
+                pendingCategoryId = categoryId,
+                pendingLimitPaise = limitPaise
+            )
+            if (projected.isOverAllocated) {
+                onOverBudgetWarning()
+                pendingOverBudgetSave = PendingOverBudgetSave(
+                    categoryId = categoryId,
+                    categoryName = categoryName,
+                    limitPaise = limitPaise,
+                    overByPaise = projected.overByPaise,
+                    monthlyBudgetPaise = overall.budget.limitPaise,
+                    totalAllocatedPaise = projected.totalAllocatedPaise
+                )
+                return
+            }
+        }
+        onSaveBudget(
+            state.selectedMonth.year,
+            state.selectedMonth.monthValue,
+            categoryId,
+            limitPaise
+        )
+    }
 
     val layoutDirection = LocalLayoutDirection.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -283,26 +336,49 @@ fun BudgetsScreen(
                     }
                 }
             } else {
+                val overallHighlightColor = MaterialTheme.colorScheme.primary
                 BudgetProgressCard(
                     progress = state.overallBudget,
                     title = "Overall Monthly Budget",
                     isOverall = true,
+                    allocationSummary = allocationSummary,
                     lowMoneyThresholdPaise = if (state.warnOnInsufficientBalance) state.lowBalanceThresholdPaise else 0L,
                     onCardClick = {
                         val p = state.overallBudget
+                        val allocRows = allocationSummary?.let { alloc ->
+                            val statusLabel = when {
+                                alloc.unallocatedPaise > 0L -> "Remaining to Allocate"
+                                alloc.unallocatedPaise == 0L -> "Allocation Remaining"
+                                else -> "Over Allocated"
+                            }
+                            val statusVal = when {
+                                alloc.unallocatedPaise > 0L -> MoneyFormatter.formatInr(alloc.unallocatedPaise, trimZeroPaise = true)
+                                alloc.unallocatedPaise == 0L -> "₹0"
+                                else -> MoneyFormatter.formatInr(alloc.unallocatedPaise, trimZeroPaise = true)
+                            }
+                            listOf(
+                                DetailBreakdownRow("Total Allocated to Categories", MoneyFormatter.formatInr(alloc.totalAllocatedPaise, trimZeroPaise = true)),
+                                DetailBreakdownRow(
+                                    label = statusLabel,
+                                    value = statusVal,
+                                    valueColor = if (alloc.isOverAllocated) semantic.expense else semantic.income
+                                )
+                            )
+                        }.orEmpty()
                         detailPayload = MetricDetailPayload(
                             title = "Overall Monthly Budget",
-                            highlightValue = MoneyFormatter.formatInr(p.remainingPaise),
-                            subtitle = "${DateUtils.formatMonthYear(state.selectedMonth)} · ${AnalyticsCalculator.roundPercentOneDecimal(p.percentageUsed)} used",
-                            formula = "Remaining = (Budget + Income) − Spent",
-                            highlightColor = if (p.remainingPaise < 0L) semantic.expense else semantic.income,
+                            highlightValue = MoneyFormatter.formatInr(p.budget.limitPaise, trimZeroPaise = true),
+                            subtitle = "${DateUtils.formatMonthYear(state.selectedMonth)} · ${AnalyticsCalculator.roundPercentOneDecimal(p.percentageUsed)} spent",
+                            formula = "Remaining Spend = (Budget + Income) − Spent",
+                            highlightColor = overallHighlightColor,
                             rows = listOf(
-                                DetailBreakdownRow("Base Monthly Budget", MoneyFormatter.formatInr(p.budget.limitPaise)),
+                                DetailBreakdownRow("Base Monthly Budget", MoneyFormatter.formatInr(p.budget.limitPaise, trimZeroPaise = true))
+                            ) + allocRows + listOf(
                                 DetailBreakdownRow("Income Added", MoneyFormatter.formatInr(p.incomeAddedPaise, showPlusSign = true), valueColor = semantic.income),
                                 DetailBreakdownRow("Total Available", MoneyFormatter.formatInr(p.budget.limitPaise + p.incomeAddedPaise)),
                                 DetailBreakdownRow("Total Spent", MoneyFormatter.formatInr(p.spentPaise), valueColor = semantic.expense),
                                 DetailBreakdownRow(
-                                    label = if (p.remainingPaise < 0L) "Exceeded By" else "Remaining",
+                                    label = if (p.remainingPaise < 0L) "Spend Exceeded By" else "Spend Remaining",
                                     value = MoneyFormatter.formatInr(abs(p.remainingPaise)),
                                     valueColor = if (p.remainingPaise < 0L) semantic.expense else semantic.income
                                 ),
@@ -416,36 +492,124 @@ fun BudgetsScreen(
 
     // Edit budget dialog
     editTarget?.let { target ->
+        val helperLine = if (target.categoryId != BudgetEntity.OVERALL_CATEGORY_ID && allocationSummary != null) {
+            val availableForThis = allocationSummary.unallocatedPaise + (target.currentLimitPaise ?: 0L)
+            if (availableForThis >= 0L) {
+                "Available before exceeding Monthly Budget: ${MoneyFormatter.formatInr(availableForThis, trimZeroPaise = true)}"
+            } else {
+                "Monthly Budget is already over-allocated by ${MoneyFormatter.formatInr(abs(allocationSummary.unallocatedPaise), trimZeroPaise = true)}"
+            }
+        } else null
+
         BudgetAmountDialog(
             title = target.title,
             initialLimitPaise = target.currentLimitPaise,
+            helperText = helperLine,
             onDismiss = { editTarget = null },
             onSave = { limitPaise ->
-                onSaveBudget(
-                    state.selectedMonth.year,
-                    state.selectedMonth.monthValue,
-                    target.categoryId,
-                    limitPaise
-                )
                 editTarget = null
+                attemptSaveBudget(target.categoryId, target.title, limitPaise)
             }
         )
     }
 
     // Add category budget picker + amount dialog
     if (showAddCategoryBudgetDialog) {
+        val helperLine = allocationSummary?.let { alloc ->
+            when {
+                alloc.unallocatedPaise > 0L ->
+                    "Remaining to allocate: ${MoneyFormatter.formatInr(alloc.unallocatedPaise, trimZeroPaise = true)}"
+                alloc.unallocatedPaise == 0L ->
+                    "Monthly Budget fully allocated (₹0 remaining)"
+                else ->
+                    "Already over budget by ${MoneyFormatter.formatInr(alloc.overByPaise, trimZeroPaise = true)}"
+            }
+        }
         AddCategoryBudgetDialog(
             categories = unbudgetedCategories,
+            helperText = helperLine,
             onDismiss = { showAddCategoryBudgetDialog = false },
             onSave = { catId, limitPaise ->
-                onSaveBudget(
-                    state.selectedMonth.year,
-                    state.selectedMonth.monthValue,
-                    catId,
-                    limitPaise
-                )
+                val catName = unbudgetedCategories.firstOrNull { it.id == catId }?.name ?: "Category"
                 showAddCategoryBudgetDialog = false
+                attemptSaveBudget(catId, catName, limitPaise)
             }
+        )
+    }
+
+    // Over-budget allocation warning confirmation dialog
+    pendingOverBudgetSave?.let { pending ->
+        val overText = MoneyFormatter.formatInr(pending.overByPaise, trimZeroPaise = true)
+        val monthlyText = MoneyFormatter.formatInr(pending.monthlyBudgetPaise, trimZeroPaise = true)
+        val totalText = MoneyFormatter.formatInr(pending.totalAllocatedPaise, trimZeroPaise = true)
+        AlertDialog(
+            onDismissRequest = { pendingOverBudgetSave = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = semantic.expense
+                )
+            },
+            title = { Text("Exceeds Monthly Budget") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "This amount will exceed your monthly budget by $overText. Are you sure you want to continue?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = semantic.expenseContainer.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Budget: $monthlyText",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Allocated: $totalText",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = semantic.expense
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveBudget(
+                            state.selectedMonth.year,
+                            state.selectedMonth.monthValue,
+                            pending.categoryId,
+                            pending.limitPaise
+                        )
+                        pendingOverBudgetSave = null
+                    },
+                    modifier = Modifier.testTag("over_budget_confirm_button")
+                ) {
+                    Text("Yes / Confirm")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingOverBudgetSave = null },
+                    modifier = Modifier.testTag("over_budget_cancel_button")
+                ) {
+                    Text("Cancel")
+                }
+            },
+            modifier = Modifier.testTag("over_budget_confirmation_dialog")
         )
     }
 
@@ -483,6 +647,7 @@ private fun BudgetProgressCard(
     onCardClick: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    allocationSummary: CategoryAllocationSummary? = null,
     lowMoneyThresholdPaise: Long = 0L
 ) {
     val semantic = SpendWiseThemeExtras.colors
@@ -568,6 +733,35 @@ private fun BudgetProgressCard(
                         contentDescription = "Delete $title budget",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // Main unchanged Monthly Budget value + secondary allocation status line
+            if (isOverall && allocationSummary != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = MoneyFormatter.formatInr(progress.budget.limitPaise, trimZeroPaise = true),
+                        style = SpendWiseTextStyles.AmountCard,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.testTag("overall_budget_main_amount")
+                    )
+                    val (statusText, statusColor) = when {
+                        allocationSummary.unallocatedPaise > 0L ->
+                            "${MoneyFormatter.formatInr(allocationSummary.unallocatedPaise, trimZeroPaise = true)} remaining to allocate" to semantic.income
+                        allocationSummary.unallocatedPaise == 0L ->
+                            "₹0 remaining" to MaterialTheme.colorScheme.onSurfaceVariant
+                        else ->
+                            "${MoneyFormatter.formatInr(allocationSummary.unallocatedPaise, trimZeroPaise = true)} over budget" to semantic.expense
+                    }
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = if (allocationSummary.isOverAllocated) FontWeight.SemiBold else FontWeight.Medium,
+                        color = statusColor,
+                        modifier = Modifier.testTag("monthly_budget_allocation_status")
                     )
                 }
             }
@@ -659,6 +853,7 @@ private fun BudgetProgressCard(
 private fun BudgetAmountDialog(
     title: String,
     initialLimitPaise: Long?,
+    helperText: String? = null,
     onDismiss: () -> Unit,
     onSave: (Long) -> Unit
 ) {
@@ -677,6 +872,13 @@ private fun BudgetAmountDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (!helperText.isNullOrBlank()) {
+                    Text(
+                        text = helperText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 OutlinedTextField(
                     value = input,
                     onValueChange = { raw ->
@@ -724,6 +926,7 @@ private fun BudgetAmountDialog(
 @Composable
 private fun AddCategoryBudgetDialog(
     categories: List<CategoryEntity>,
+    helperText: String? = null,
     onDismiss: () -> Unit,
     onSave: (Long, Long) -> Unit
 ) {
@@ -741,6 +944,13 @@ private fun AddCategoryBudgetDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (!helperText.isNullOrBlank()) {
+                    Text(
+                        text = helperText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 OutlinedTextField(
                     value = amountInput,
                     onValueChange = { raw ->
