@@ -1456,6 +1456,33 @@ class SpendWiseViewModel(
         viewModelScope.launch { repository.setNotificationSoundEnabled(enabled) }
     }
 
+    fun setCustomExpenseSoundUri(uri: String?) {
+        viewModelScope.launch {
+            repository.setCustomExpenseSoundUri(uri)
+            _uiEvents.emit(
+                UiEvent.ShowSnackbar(if (uri.isNullOrBlank()) "Expense sound reset to default" else "Custom expense sound saved")
+            )
+        }
+    }
+
+    fun setCustomIncomeSoundUri(uri: String?) {
+        viewModelScope.launch {
+            repository.setCustomIncomeSoundUri(uri)
+            _uiEvents.emit(
+                UiEvent.ShowSnackbar(if (uri.isNullOrBlank()) "Income sound reset to default" else "Custom income sound saved")
+            )
+        }
+    }
+
+    fun setCustomNotificationSoundUri(uri: String?) {
+        viewModelScope.launch {
+            repository.setCustomNotificationSoundUri(uri)
+            _uiEvents.emit(
+                UiEvent.ShowSnackbar(if (uri.isNullOrBlank()) "Notification sound reset to default" else "Custom notification sound saved")
+            )
+        }
+    }
+
     fun setLowBalanceThresholdPaise(paise: Long) {
         viewModelScope.launch {
             repository.setLowBalanceThresholdPaise(paise)

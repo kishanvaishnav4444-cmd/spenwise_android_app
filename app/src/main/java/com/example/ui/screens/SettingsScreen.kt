@@ -61,6 +61,8 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.VolumeUp
@@ -146,6 +148,9 @@ import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
 import com.example.audio.AppSoundEffect
 import com.example.audio.LocalSpendWiseSoundPlayer
+import com.example.ui.components.CustomSoundPickerDialog
+import com.example.ui.components.CustomSoundRow
+import com.example.ui.components.CustomSoundSlot
 import com.example.domain.util.ValidationUtils
 import com.example.notifications.DailyReminderScheduler
 import com.example.ui.theme.SpendWiseThemeExtras
@@ -212,6 +217,9 @@ fun SettingsScreen(
     onTransactionSoundsToggle: (Boolean) -> Unit = {},
     onActionSoundsToggle: (Boolean) -> Unit = {},
     onNotificationSoundToggle: (Boolean) -> Unit = {},
+    onCustomExpenseSoundChange: (String?) -> Unit = {},
+    onCustomIncomeSoundChange: (String?) -> Unit = {},
+    onCustomNotificationSoundChange: (String?) -> Unit = {},
     onResetSettings: () -> Unit,
     onOpenCategories: () -> Unit,
     onOpenPaymentMethods: () -> Unit = {},
@@ -261,6 +269,7 @@ fun SettingsScreen(
     var showTextColorDialog by remember { mutableStateOf(false) }
     var showIconColorDialog by remember { mutableStateOf(false) }
     var showFontStyleDialog by remember { mutableStateOf(false) }
+    var activeSoundPickerSlot by remember { mutableStateOf<CustomSoundSlot?>(null) }
     var showFontSizeDialog by remember { mutableStateOf(false) }
     var showIconPackDialog by remember { mutableStateOf(false) }
     var showReminderScheduleDialog by remember { mutableStateOf(false) }
@@ -314,7 +323,8 @@ fun SettingsScreen(
                     val sent = DailyReminderScheduler.postReminderNotification(
                         context,
                         isTest = true,
-                        soundEnabled = settings.notificationSoundEnabled
+                        soundEnabled = settings.notificationSoundEnabled,
+                        customSoundUri = settings.customNotificationSoundUri
                     )
                     onShowMessage(
                         if (sent) "Test reminder notification sent"
@@ -727,25 +737,52 @@ fun SettingsScreen(
             }
         }
 
-        // Default App Sounds (ON/OFF toggles only)
+        // App Sounds & Custom Sound Pickers
         item(key = "sound_effects_group") {
             SettingsSectionCard(title = "Sound Effects") {
                 SettingsToggleRow(
                     icon = Icons.Rounded.VolumeUp,
-                    title = "Cash & Coin Transaction Sounds",
-                    subtitle = "Cash-out dispense sound for expenses · Cash register & coins for income",
+                    title = "Transaction Sounds",
+                    subtitle = "Play sound when creating an expense or income entry",
                     checked = settings.transactionSoundsEnabled,
                     onCheckedChange = { enabled ->
                         onTransactionSoundsToggle(enabled)
-                        if (enabled) soundPlayer?.playPreview(AppSoundEffect.INCOME_CREDIT)
+                        if (enabled) soundPlayer?.playPreview(
+                            AppSoundEffect.INCOME_CREDIT,
+                            settings.customIncomeSoundUri
+                        )
                     },
                     testTag = "settings_transaction_sounds_switch"
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                CustomSoundRow(
+                    icon = Icons.Rounded.ArrowUpward,
+                    title = "Expense Sound",
+                    customUri = settings.customExpenseSoundUri,
+                    onPreview = {
+                        soundPlayer?.playPreview(AppSoundEffect.EXPENSE_DEBIT, settings.customExpenseSoundUri)
+                    },
+                    onClick = { activeSoundPickerSlot = CustomSoundSlot.EXPENSE },
+                    testTag = "settings_custom_expense_sound_row",
+                    previewTestTag = "settings_preview_expense_sound_button"
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                CustomSoundRow(
+                    icon = Icons.Rounded.ArrowDownward,
+                    title = "Income Sound",
+                    customUri = settings.customIncomeSoundUri,
+                    onPreview = {
+                        soundPlayer?.playPreview(AppSoundEffect.INCOME_CREDIT, settings.customIncomeSoundUri)
+                    },
+                    onClick = { activeSoundPickerSlot = CustomSoundSlot.INCOME },
+                    testTag = "settings_custom_income_sound_row",
+                    previewTestTag = "settings_preview_income_sound_button"
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 SettingsToggleRow(
                     icon = Icons.Rounded.TouchApp,
                     title = "Action & Alert Sounds",
-                    subtitle = "Coin tap for saves/restores, coin drop for deletes, register alert for budgets",
+                    subtitle = "Play subtle feedback for saves, deletes, restores, and budget warnings",
                     checked = settings.actionSoundsEnabled,
                     onCheckedChange = { enabled ->
                         onActionSoundsToggle(enabled)
@@ -757,13 +794,28 @@ fun SettingsScreen(
                 SettingsToggleRow(
                     icon = Icons.Rounded.NotificationsActive,
                     title = "Notification Sound",
-                    subtitle = "Coin jingle & register bell for daily SpendWise reminder notifications",
+                    subtitle = "Play sound for daily SpendWise reminder notifications",
                     checked = settings.notificationSoundEnabled,
                     onCheckedChange = { enabled ->
                         onNotificationSoundToggle(enabled)
-                        if (enabled) soundPlayer?.playPreview(AppSoundEffect.NOTIFICATION)
+                        if (enabled) soundPlayer?.playPreview(
+                            AppSoundEffect.NOTIFICATION,
+                            settings.customNotificationSoundUri
+                        )
                     },
                     testTag = "settings_notification_sound_switch"
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                CustomSoundRow(
+                    icon = Icons.Rounded.NotificationsActive,
+                    title = "Custom Notification Sound",
+                    customUri = settings.customNotificationSoundUri,
+                    onPreview = {
+                        soundPlayer?.playPreview(AppSoundEffect.NOTIFICATION, settings.customNotificationSoundUri)
+                    },
+                    onClick = { activeSoundPickerSlot = CustomSoundSlot.NOTIFICATION },
+                    testTag = "settings_custom_notification_sound_row",
+                    previewTestTag = "settings_preview_notification_sound_button"
                 )
             }
         }
@@ -1361,7 +1413,8 @@ fun SettingsScreen(
                     val sent = DailyReminderScheduler.postReminderNotification(
                         context,
                         isTest = true,
-                        soundEnabled = settings.notificationSoundEnabled
+                        soundEnabled = settings.notificationSoundEnabled,
+                        customSoundUri = settings.customNotificationSoundUri
                     )
                     onShowMessage(
                         if (sent) "Test reminder notification sent"
@@ -1370,6 +1423,30 @@ fun SettingsScreen(
                 }
             },
             onDismiss = { showReminderScheduleDialog = false }
+        )
+    }
+
+    // Custom Sound Picker Dialog (Expense / Income / Notification)
+    activeSoundPickerSlot?.let { slot ->
+        val currentUri = when (slot) {
+            CustomSoundSlot.EXPENSE -> settings.customExpenseSoundUri
+            CustomSoundSlot.INCOME -> settings.customIncomeSoundUri
+            CustomSoundSlot.NOTIFICATION -> settings.customNotificationSoundUri
+        }
+        CustomSoundPickerDialog(
+            slot = slot,
+            currentUri = currentUri,
+            onSelectUri = { uri ->
+                when (slot) {
+                    CustomSoundSlot.EXPENSE -> onCustomExpenseSoundChange(uri)
+                    CustomSoundSlot.INCOME -> onCustomIncomeSoundChange(uri)
+                    CustomSoundSlot.NOTIFICATION -> onCustomNotificationSoundChange(uri)
+                }
+            },
+            onPreview = { uri ->
+                soundPlayer?.playPreview(slot.effect, uri)
+            },
+            onDismiss = { activeSoundPickerSlot = null }
         )
     }
 

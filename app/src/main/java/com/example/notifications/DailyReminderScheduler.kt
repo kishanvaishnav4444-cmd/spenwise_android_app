@@ -29,14 +29,20 @@ object DailyReminderScheduler {
     const val CHANNEL_ID_SOUND = "spendwise_daily_reminders_sound_v3"
     const val CHANNEL_ID_SILENT = "spendwise_daily_reminders_silent_v3"
     const val CHANNEL_ID = CHANNEL_ID_SOUND
+    private const val CUSTOM_CHANNEL_PREFIX = "spendwise_daily_reminders_custom_"
     const val ACTION_DAILY_REMINDER = "com.example.ACTION_SPENDWISE_DAILY_REMINDER"
     const val EXTRA_SLOT_INDEX = "slot_index"
     const val MAX_REMINDERS_PER_DAY = 4
     private const val REQUEST_CODE_BASE = 4100
     private const val NOTIFICATION_ID_BASE = 5100
 
-    fun channelIdForSound(soundEnabled: Boolean): String =
-        if (soundEnabled) CHANNEL_ID_SOUND else CHANNEL_ID_SILENT
+    fun channelIdForSound(soundEnabled: Boolean, customSoundUri: String? = null): String {
+        if (!soundEnabled) return CHANNEL_ID_SILENT
+        val clean = customSoundUri?.trim().orEmpty()
+        if (clean.isEmpty()) return CHANNEL_ID_SOUND
+        val hash = clean.hashCode().toUInt().toString(16)
+        return "$CUSTOM_CHANNEL_PREFIX$hash"
+    }
 
     fun defaultTimesForCount(count: Int): List<String> = when (count.coerceIn(1, MAX_REMINDERS_PER_DAY)) {
         1 -> listOf("21:00")
@@ -94,11 +100,11 @@ object DailyReminderScheduler {
         return next.toInstant().toEpochMilli()
     }
 
-    fun ensureNotificationChannel(context: Context) {
+    fun ensureNotificationChannel(context: Context, customSoundUri: String? = null) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-                val soundUri = Uri.parse("android.resource://${context.packageName}/raw/sfx_notification")
+                val defaultSoundUri = Uri.parse("android.resource://${context.packageName}/raw/sfx_notification")
                 val audioAttrs = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_NOTIFICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -106,11 +112,11 @@ object DailyReminderScheduler {
 
                 val soundChannel = NotificationChannel(
                     CHANNEL_ID_SOUND,
-                    "Daily Expense Reminders (Sound)",
+                    "Daily Expense Reminders (Default Sound)",
                     NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
-                    description = "Scheduled reminders to log expenses and income with the default SpendWise chime"
-                    setSound(soundUri, audioAttrs)
+                    description = "Scheduled reminders to log expenses and income with the default SpendWise sound"
+                    setSound(defaultSoundUri, audioAttrs)
                     enableVibration(true)
                 }
 
@@ -135,13 +141,42 @@ object DailyReminderScheduler {
 
                 nm.createNotificationChannel(soundChannel)
                 nm.createNotificationChannel(silentChannel)
+
+                val activeCustomChannelId = if (!customSoundUri.isNullOrBlank()) {
+                    channelIdForSound(soundEnabled = true, customSoundUri = customSoundUri)
+                } else {
+                    null
+                }
+
+                // Remove any stale custom-sound channels that no longer match the selected URI
+                nm.notificationChannels.forEach { ch ->
+                    if (ch.id.startsWith(CUSTOM_CHANNEL_PREFIX) && ch.id != activeCustomChannelId) {
+                        runCatching { nm.deleteNotificationChannel(ch.id) }
+                    }
+                }
+
+                if (activeCustomChannelId != null && !customSoundUri.isNullOrBlank()) {
+                    val customUri = runCatching { Uri.parse(customSoundUri) }.getOrNull()
+                    if (customUri != null) {
+                        val customChannel = NotificationChannel(
+                            activeCustomChannelId,
+                            "Daily Expense Reminders (Custom Sound)",
+                            NotificationManager.IMPORTANCE_DEFAULT
+                        ).apply {
+                            description = "Scheduled reminders using your custom SpendWise notification sound"
+                            setSound(customUri, audioAttrs)
+                            enableVibration(true)
+                        }
+                        nm.createNotificationChannel(customChannel)
+                    }
+                }
             }
         }
     }
 
     fun syncReminders(context: Context, settings: AppSettings) {
         val appContext = context.applicationContext
-        ensureNotificationChannel(appContext)
+        ensureNotificationChannel(appContext, settings.customNotificationSoundUri)
         cancelAllReminders(appContext)
         if (!settings.dailyReminderEnabled) return
 
@@ -182,11 +217,12 @@ object DailyReminderScheduler {
         context: Context,
         slotIndex: Int = 0,
         isTest: Boolean = false,
-        soundEnabled: Boolean = true
+        soundEnabled: Boolean = true,
+        customSoundUri: String? = null
     ): Boolean {
         val appContext = context.applicationContext
         if (!hasNotificationPermission(appContext)) return false
-        ensureNotificationChannel(appContext)
+        ensureNotificationChannel(appContext, customSoundUri)
 
         val addIntent = Intent(appContext, MainActivity::class.java).apply {
             action = MainActivity.ACTION_WIDGET_ADD_TRANSACTION
@@ -207,8 +243,16 @@ object DailyReminderScheduler {
             "Have any expenses or income to record today? Keep your SpendWise balance up to date."
         }
 
-        val soundUri = Uri.parse("android.resource://${appContext.packageName}/raw/sfx_notification")
-        val builder = NotificationCompat.Builder(appContext, channelIdForSound(soundEnabled))
+        val resolvedSoundUri = if (!customSoundUri.isNullOrBlank()) {
+            runCatching { Uri.parse(customSoundUri) }.getOrNull()
+        } else {
+            Uri.parse("android.resource://${appContext.packageName}/raw/sfx_notification")
+        }
+        val targetChannel = channelIdForSound(
+            soundEnabled = soundEnabled,
+            customSoundUri = if (resolvedSoundUri != null) customSoundUri else null
+        )
+        val builder = NotificationCompat.Builder(appContext, targetChannel)
             .setSmallIcon(R.drawable.ic_notification_spendwise)
             .setContentTitle(title)
             .setContentText(body)
@@ -218,8 +262,8 @@ object DailyReminderScheduler {
             .setContentIntent(addPendingIntent)
             .addAction(R.drawable.ic_widget_add, "Add Transaction", addPendingIntent)
 
-        if (soundEnabled) {
-            builder.setSound(soundUri)
+        if (soundEnabled && resolvedSoundUri != null) {
+            builder.setSound(resolvedSoundUri)
         } else {
             builder.setSilent(true)
         }

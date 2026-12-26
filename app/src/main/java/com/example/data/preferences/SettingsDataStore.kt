@@ -62,6 +62,9 @@ class SettingsDataStore(private val context: Context) {
         val TRANSACTION_SOUNDS_ENABLED = booleanPreferencesKey("transaction_sounds_enabled")
         val ACTION_SOUNDS_ENABLED = booleanPreferencesKey("action_sounds_enabled")
         val NOTIFICATION_SOUND_ENABLED = booleanPreferencesKey("notification_sound_enabled")
+        val CUSTOM_EXPENSE_SOUND_URI = stringPreferencesKey("custom_expense_sound_uri")
+        val CUSTOM_INCOME_SOUND_URI = stringPreferencesKey("custom_income_sound_uri")
+        val CUSTOM_NOTIFICATION_SOUND_URI = stringPreferencesKey("custom_notification_sound_uri")
     }
 
     val storageTreeUriFlow: Flow<String?> = context.spendWiseDataStore.data.map { prefs ->
@@ -150,7 +153,10 @@ class SettingsDataStore(private val context: Context) {
             dailyReminderTimes = parsedTimes,
             transactionSoundsEnabled = prefs[Keys.TRANSACTION_SOUNDS_ENABLED] ?: true,
             actionSoundsEnabled = prefs[Keys.ACTION_SOUNDS_ENABLED] ?: true,
-            notificationSoundEnabled = prefs[Keys.NOTIFICATION_SOUND_ENABLED] ?: true
+            notificationSoundEnabled = prefs[Keys.NOTIFICATION_SOUND_ENABLED] ?: true,
+            customExpenseSoundUri = prefs[Keys.CUSTOM_EXPENSE_SOUND_URI]?.takeIf { it.isNotBlank() },
+            customIncomeSoundUri = prefs[Keys.CUSTOM_INCOME_SOUND_URI]?.takeIf { it.isNotBlank() },
+            customNotificationSoundUri = prefs[Keys.CUSTOM_NOTIFICATION_SOUND_URI]?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -262,6 +268,27 @@ class SettingsDataStore(private val context: Context) {
         context.spendWiseDataStore.edit { it[Keys.NOTIFICATION_SOUND_ENABLED] = enabled }
     }
 
+    suspend fun setCustomExpenseSoundUri(uri: String?) {
+        context.spendWiseDataStore.edit { prefs ->
+            if (uri.isNullOrBlank()) prefs.remove(Keys.CUSTOM_EXPENSE_SOUND_URI)
+            else prefs[Keys.CUSTOM_EXPENSE_SOUND_URI] = uri
+        }
+    }
+
+    suspend fun setCustomIncomeSoundUri(uri: String?) {
+        context.spendWiseDataStore.edit { prefs ->
+            if (uri.isNullOrBlank()) prefs.remove(Keys.CUSTOM_INCOME_SOUND_URI)
+            else prefs[Keys.CUSTOM_INCOME_SOUND_URI] = uri
+        }
+    }
+
+    suspend fun setCustomNotificationSoundUri(uri: String?) {
+        context.spendWiseDataStore.edit { prefs ->
+            if (uri.isNullOrBlank()) prefs.remove(Keys.CUSTOM_NOTIFICATION_SOUND_URI)
+            else prefs[Keys.CUSTOM_NOTIFICATION_SOUND_URI] = uri
+        }
+    }
+
     suspend fun applyRestoredSettings(settings: AppSettings) {
         context.spendWiseDataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = settings.themeMode.name
@@ -289,6 +316,12 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.TRANSACTION_SOUNDS_ENABLED] = settings.transactionSoundsEnabled
             prefs[Keys.ACTION_SOUNDS_ENABLED] = settings.actionSoundsEnabled
             prefs[Keys.NOTIFICATION_SOUND_ENABLED] = settings.notificationSoundEnabled
+            if (settings.customExpenseSoundUri.isNullOrBlank()) prefs.remove(Keys.CUSTOM_EXPENSE_SOUND_URI)
+            else prefs[Keys.CUSTOM_EXPENSE_SOUND_URI] = settings.customExpenseSoundUri
+            if (settings.customIncomeSoundUri.isNullOrBlank()) prefs.remove(Keys.CUSTOM_INCOME_SOUND_URI)
+            else prefs[Keys.CUSTOM_INCOME_SOUND_URI] = settings.customIncomeSoundUri
+            if (settings.customNotificationSoundUri.isNullOrBlank()) prefs.remove(Keys.CUSTOM_NOTIFICATION_SOUND_URI)
+            else prefs[Keys.CUSTOM_NOTIFICATION_SOUND_URI] = settings.customNotificationSoundUri
             if (settings.lastBackupTimestampMillis != null) {
                 prefs[Keys.LAST_BACKUP_MILLIS] = settings.lastBackupTimestampMillis
             }

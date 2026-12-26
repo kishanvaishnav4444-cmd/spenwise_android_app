@@ -49,7 +49,10 @@ data class BackupSettingsDto(
     val dailyReminderTimes: List<String> = AppSettings.DEFAULT_REMINDER_TIMES,
     val transactionSoundsEnabled: Boolean = true,
     val actionSoundsEnabled: Boolean = true,
-    val notificationSoundEnabled: Boolean = true
+    val notificationSoundEnabled: Boolean = true,
+    val customExpenseSoundUri: String? = null,
+    val customIncomeSoundUri: String? = null,
+    val customNotificationSoundUri: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -162,7 +165,10 @@ object BackupManager {
                 dailyReminderTimes = settings.dailyReminderTimes,
                 transactionSoundsEnabled = settings.transactionSoundsEnabled,
                 actionSoundsEnabled = settings.actionSoundsEnabled,
-                notificationSoundEnabled = settings.notificationSoundEnabled
+                notificationSoundEnabled = settings.notificationSoundEnabled,
+                customExpenseSoundUri = settings.customExpenseSoundUri,
+                customIncomeSoundUri = settings.customIncomeSoundUri,
+                customNotificationSoundUri = settings.customNotificationSoundUri
             ),
             categories = categories.map {
                 BackupCategoryDto(
@@ -379,7 +385,10 @@ object BackupManager {
                     dailyReminderTimes = safeTimes,
                     transactionSoundsEnabled = payload.settings.transactionSoundsEnabled,
                     actionSoundsEnabled = payload.settings.actionSoundsEnabled,
-                    notificationSoundEnabled = payload.settings.notificationSoundEnabled
+                    notificationSoundEnabled = payload.settings.notificationSoundEnabled,
+                    customExpenseSoundUri = payload.settings.customExpenseSoundUri?.takeIf { it.isNotBlank() },
+                    customIncomeSoundUri = payload.settings.customIncomeSoundUri?.takeIf { it.isNotBlank() },
+                    customNotificationSoundUri = payload.settings.customNotificationSoundUri?.takeIf { it.isNotBlank() }
                 ),
                 categories = categories,
                 transactions = transactions,

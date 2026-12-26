@@ -192,7 +192,10 @@ data class AppSettings(
     val dailyReminderTimes: List<String> = DEFAULT_REMINDER_TIMES,
     val transactionSoundsEnabled: Boolean = true,
     val actionSoundsEnabled: Boolean = true,
-    val notificationSoundEnabled: Boolean = true
+    val notificationSoundEnabled: Boolean = true,
+    val customExpenseSoundUri: String? = null,
+    val customIncomeSoundUri: String? = null,
+    val customNotificationSoundUri: String? = null
 ) {
     companion object {
         const val DEFAULT_LOW_BALANCE_THRESHOLD_PAISE: Long = 200_000L // ₹2,000.00

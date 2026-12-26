@@ -830,6 +830,12 @@ class SpendWiseRepository(
     suspend fun setTransactionSoundsEnabled(enabled: Boolean) = settingsDataStore.setTransactionSoundsEnabled(enabled)
     suspend fun setActionSoundsEnabled(enabled: Boolean) = settingsDataStore.setActionSoundsEnabled(enabled)
     suspend fun setNotificationSoundEnabled(enabled: Boolean) = settingsDataStore.setNotificationSoundEnabled(enabled)
+    suspend fun setCustomExpenseSoundUri(uri: String?) = settingsDataStore.setCustomExpenseSoundUri(uri)
+    suspend fun setCustomIncomeSoundUri(uri: String?) = settingsDataStore.setCustomIncomeSoundUri(uri)
+    suspend fun setCustomNotificationSoundUri(uri: String?) {
+        settingsDataStore.setCustomNotificationSoundUri(uri)
+        onRemindersChanged(settingsDataStore.getSnapshot())
+    }
 
     suspend fun restoreMissingDefaults(): Int {
         var restoredCount = 0

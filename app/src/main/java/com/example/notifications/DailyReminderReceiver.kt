@@ -26,7 +26,8 @@ class DailyReminderReceiver : BroadcastReceiver() {
                             DailyReminderScheduler.postReminderNotification(
                                 appContext,
                                 slotIndex = slot,
-                                soundEnabled = settings.notificationSoundEnabled
+                                soundEnabled = settings.notificationSoundEnabled,
+                                customSoundUri = settings.customNotificationSoundUri
                             )
                             DailyReminderScheduler.syncReminders(appContext, settings)
                         }
