@@ -52,7 +52,22 @@ jobs:
             gradle assembleDebug
           fi
 
+      - name: Rename APK to SpendWise.apk
+        run: |
+          APK_PATH=$(find app/build/outputs/apk -type f -name "*.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "Error: No APK file found under app/build/outputs/apk"
+            exit 1
+          fi
+          TARGET_PATH="$(dirname "$APK_PATH")/SpendWise.apk"
+          if [ "$APK_PATH" != "$TARGET_PATH" ]; then
+            mv "$APK_PATH" "$TARGET_PATH"
+          fi
+          echo "Renamed APK to: $TARGET_PATH"
+          echo "APK_PATH=$TARGET_PATH" >> "$GITHUB_ENV"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: SpendWise-apk
-          path: app/build/outputs/apk/**/*.apk
+          name: SpendWise
+          path: ${{ env.APK_PATH }}
+          if-no-files-found: error

@@ -99,7 +99,11 @@ class SpendWiseBackupAndCsvTest {
             blockInsufficientBalance = true,
             defaultPaymentMethod = PaymentMethod.CREDIT_CARD,
             defaultTransactionType = TransactionType.INCOME,
-            hideBalances = true,
+            fontStyle = com.example.domain.model.FontStyleOption.INTER,
+            fontSize = com.example.domain.model.FontSizeOption.LARGE,
+            iconPack = com.example.domain.model.IconPackOption.SHARP,
+            dataRetentionMonths = 12,
+            autoArchiveEnabled = false,
             showDecimals = false,
             confirmBeforeDelete = false,
             dailyReminderEnabled = true,
@@ -167,7 +171,11 @@ class SpendWiseBackupAndCsvTest {
         assertEquals(originalSettings.blockInsufficientBalance, data.settings.blockInsufficientBalance)
         assertEquals(originalSettings.defaultPaymentMethod, data.settings.defaultPaymentMethod)
         assertEquals(originalSettings.defaultTransactionType, data.settings.defaultTransactionType)
-        assertEquals(originalSettings.hideBalances, data.settings.hideBalances)
+        assertEquals(originalSettings.fontStyle, data.settings.fontStyle)
+        assertEquals(originalSettings.fontSize, data.settings.fontSize)
+        assertEquals(originalSettings.iconPack, data.settings.iconPack)
+        assertEquals(originalSettings.dataRetentionMonths, data.settings.dataRetentionMonths)
+        assertEquals(originalSettings.autoArchiveEnabled, data.settings.autoArchiveEnabled)
         assertEquals(originalSettings.showDecimals, data.settings.showDecimals)
         assertEquals(originalSettings.confirmBeforeDelete, data.settings.confirmBeforeDelete)
         assertEquals(originalSettings.dailyReminderEnabled, data.settings.dailyReminderEnabled)

@@ -27,20 +27,27 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.EditCalendar
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Today
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,8 +56,11 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -78,7 +88,6 @@ import com.example.domain.model.TransactionType
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
 import com.example.ui.components.CategoryBadge
-import com.example.ui.components.CategoryDonutChart
 import com.example.ui.components.DetailBreakdownRow
 import com.example.ui.components.EmptyLedgerCard
 import com.example.ui.components.MetricDetailBottomSheet
@@ -89,37 +98,41 @@ import com.example.ui.components.TransactionRowItem
 import com.example.ui.theme.SpendWiseTextStyles
 import com.example.ui.theme.SpendWiseThemeExtras
 import com.example.ui.viewmodel.HomeUiState
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 import kotlin.math.abs
 
-private const val MASKED_INR = "₹ ••••••"
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     state: HomeUiState,
     onOpenModeSwitcher: () -> Unit,
-    onToggleHideBalances: (Boolean) -> Unit,
     onAddTransactionClick: () -> Unit,
     onAddStockClick: () -> Unit = {},
     onTransactionClick: (Long) -> Unit,
     onSeeAllTransactions: () -> Unit,
+    onTypeDrilldown: (TransactionType, Long, Long) -> Unit = { _, _, _ -> },
     onOpenBudgets: () -> Unit,
     onCategoryDrilldown: (Long, Long, Long) -> Unit,
+    onReferenceDateChange: (LocalDate) -> Unit = {},
+    onResetReferenceDate: () -> Unit = {},
     bottomContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
     val analytics = state.analytics
     val periodLabel = analytics?.periodRange?.label ?: ""
-    val today = LocalDate.now()
-    val todayLabel = DateUtils.formatLocalDate(today, state.settings.dateFormat)
-    val hideBalances = state.settings.hideBalances
+    val activeDate = state.referenceDate
+    val activeDateLabel = DateUtils.formatLocalDate(activeDate, state.settings.dateFormat)
     val trimDecimals = !state.settings.showDecimals
     val mode = state.activeMode
     val semantic = SpendWiseThemeExtras.colors
     var detailPayload by remember { mutableStateOf<MetricDetailPayload?>(null) }
+    var visibleRecentCount by remember { mutableIntStateOf(6) }
+    var showDatePickerDialog by remember { mutableStateOf(false) }
 
     fun fmtHome(paise: Long, plus: Boolean = false): String =
-        if (hideBalances) MASKED_INR else MoneyFormatter.formatInr(paise, showPlusSign = plus, trimZeroPaise = trimDecimals)
+        MoneyFormatter.formatInr(paise, showPlusSign = plus, trimZeroPaise = trimDecimals)
 
     val layoutDirection = LocalLayoutDirection.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -154,7 +167,7 @@ fun HomeScreen(
                         borderWidth = 1.5.dp,
                         shadowElevation = 3.dp
                     )
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (mode.kind == AppModeKind.PERSONAL) "SpendWise" else mode.name,
                             style = MaterialTheme.typography.headlineSmall,
@@ -163,34 +176,91 @@ fun HomeScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = "$todayLabel · $periodLabel",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (state.isCurrentMonth) {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (state.isCurrentMonth) {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                    } else {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { showDatePickerDialog = true }
+                                    .testTag("home_date_selector_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.EditCalendar,
+                                        contentDescription = "Change app date",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = if (state.isCurrentMonth) activeDateLabel else periodLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (state.isCurrentMonth) FontWeight.Medium else FontWeight.SemiBold,
+                                        color = if (state.isCurrentMonth) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (!state.isCurrentMonth) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onResetReferenceDate() }
+                                        .testTag("home_date_reset_chip")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.RestartAlt,
+                                            contentDescription = "Reset to current month",
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = "Reset",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    IconButton(
-                        onClick = { onToggleHideBalances(!hideBalances) },
-                        modifier = Modifier.testTag("home_privacy_toggle_button")
-                    ) {
-                        Icon(
-                            imageVector = if (hideBalances) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = if (hideBalances) "Show balances" else "Hide balances",
-                            tint = SpendWiseThemeExtras.colors.iconAccent
-                        )
-                    }
-                    ModeSwitcherPillButton(
-                        activeMode = mode,
-                        onClick = onOpenModeSwitcher
-                    )
-                }
+                ModeSwitcherPillButton(
+                    activeMode = mode,
+                    onClick = onOpenModeSwitcher
+                )
             }
         }
 
@@ -204,7 +274,6 @@ fun HomeScreen(
                     overallMonthlyBudget = state.overallMonthlyBudget,
                     showBudgetControls = mode.enableBudgets,
                     showLowMoneyBadges = mode.enableLowMoneyAlerts,
-                    hideBalances = hideBalances,
                     trimDecimals = trimDecimals,
                     onOpenBudgets = onOpenBudgets,
                     onHeroClick = {
@@ -274,17 +343,17 @@ fun HomeScreen(
                         )
                     },
                     onTodayClick = {
-                        val todayStart = DateUtils.startOfDayMillis(today)
-                        val todayEnd = DateUtils.endOfDayExclusiveMillis(today)
-                        val todayTxs = state.recentTransactions.filter { it.timestampMillis in todayStart until todayEnd }
+                        val dayStart = DateUtils.startOfDayMillis(activeDate)
+                        val dayEnd = DateUtils.endOfDayExclusiveMillis(activeDate)
+                        val dayTxs = state.recentTransactions.filter { it.timestampMillis in dayStart until dayEnd }
                         detailPayload = MetricDetailPayload(
-                            title = "Today's Activity ($todayLabel)",
+                            title = if (state.isCurrentMonth) "Today's Activity ($activeDateLabel)" else "Activity ($activeDateLabel)",
                             highlightValue = fmtHome(state.todaySpendPaise),
-                            subtitle = "Total spent today",
-                            rows = if (todayTxs.isEmpty()) {
-                                listOf(DetailBreakdownRow("No recent entries today", "Open Ledger", onClick = onSeeAllTransactions))
+                            subtitle = if (state.isCurrentMonth) "Total spent today" else "Total spent on selected date",
+                            rows = if (dayTxs.isEmpty()) {
+                                listOf(DetailBreakdownRow("No entries on this date", "Open Ledger", onClick = onSeeAllTransactions))
                             } else {
-                                todayTxs.map { tx ->
+                                dayTxs.map { tx ->
                                     DetailBreakdownRow(
                                         label = tx.displayTitle.ifBlank { state.categoriesById[tx.categoryId]?.name ?: tx.type.name },
                                         value = fmtHome(tx.amountPaise),
@@ -300,13 +369,168 @@ fun HomeScreen(
             }
         }
 
+        // Prominent clickable Total Expenses & Total Income quick filter cards
+        if (analytics != null) {
+            item(key = "home_income_expense_totals") {
+                val range = analytics.periodRange
+                val incomeCount = state.recentTransactions.count {
+                    it.type == TransactionType.INCOME &&
+                        it.timestampMillis >= range.startMillis &&
+                        it.timestampMillis < range.endExclusiveMillis
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = semantic.expenseContainer.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, semantic.expense.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable {
+                                onTypeDrilldown(TransactionType.EXPENSE, range.startMillis, range.endExclusiveMillis)
+                            }
+                            .testTag("home_total_expenses_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(semantic.expense.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ArrowUpward,
+                                            contentDescription = "Total Expenses",
+                                            tint = semantic.expense,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "Total Expenses",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = "View expenses",
+                                    tint = semantic.expense,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Text(
+                                text = MoneyFormatter.formatInr(analytics.totals.expensePaise, trimZeroPaise = trimDecimals),
+                                style = SpendWiseTextStyles.AmountCard,
+                                color = semantic.expense,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${analytics.expenseTransactionCount} transaction${if (analytics.expenseTransactionCount == 1) "" else "s"} · Tap to filter",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = semantic.incomeContainer.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, semantic.income.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable {
+                                onTypeDrilldown(TransactionType.INCOME, range.startMillis, range.endExclusiveMillis)
+                            }
+                            .testTag("home_total_income_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(semantic.income.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ArrowDownward,
+                                            contentDescription = "Total Income",
+                                            tint = semantic.income,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "Total Income",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = "View income",
+                                    tint = semantic.income,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Text(
+                                text = MoneyFormatter.formatInr(analytics.totals.incomePaise, trimZeroPaise = trimDecimals),
+                                style = SpendWiseTextStyles.AmountCard,
+                                color = semantic.income,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (incomeCount > 0) "$incomeCount recent · Tap to filter" else "Tap to view income",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Hybrid Custom Mode Investment Snapshot Card
         if (mode.enableInvestments && state.stockSummary != null) {
             item(key = "hybrid_investments_card") {
                 val stockSnap = state.stockSummary
                 HybridInvestmentsCard(
                     summary = stockSnap,
-                    hideBalances = hideBalances,
                     trimDecimals = trimDecimals,
                     onAddStockClick = onAddStockClick,
                     onCardClick = {
@@ -331,7 +555,6 @@ fun HomeScreen(
             item(key = "low_budgets_watch") {
                 LowBudgetsAlertCard(
                     alerts = state.lowOrExceededBudgets,
-                    hideBalances = hideBalances,
                     trimDecimals = trimDecimals,
                     onOpenBudgets = onOpenBudgets
                 )
@@ -347,7 +570,6 @@ fun HomeScreen(
                 BalanceHealthAlertCard(
                     health = state.balanceHealth,
                     showBudgetButton = mode.enableBudgets,
-                    hideBalances = hideBalances,
                     trimDecimals = trimDecimals,
                     onOpenBudgets = onOpenBudgets
                 )
@@ -364,47 +586,122 @@ fun HomeScreen(
                 )
             }
         } else {
-            item(key = "top_categories") {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(18.dp)
+            // Compact Top Categories Ranked List (Circular Donut Chart moved to Analytics)
+            val topBreakdown = analytics?.categoryBreakdown.orEmpty().take(4)
+            if (topBreakdown.isNotEmpty()) {
+                item(key = "top_categories_compact") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                     ) {
-                        SectionHeader(title = "Top Spending Categories ($periodLabel)")
-                        Spacer(modifier = Modifier.height(14.dp))
-                        val breakdown = analytics?.categoryBreakdown.orEmpty()
-                        if (breakdown.isEmpty()) {
-                            Text(
-                                text = "No expenses recorded in $periodLabel.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 12.dp)
-                            )
-                        } else {
-                            CategoryDonutChart(
-                                categories = breakdown,
-                                totalExpensePaise = analytics?.totals?.expensePaise ?: 0L,
-                                maxLegendItems = 5,
-                                chartSize = 168.dp,
-                                onCategoryClick = { catId ->
-                                    val range = analytics?.periodRange ?: return@CategoryDonutChart
-                                    onCategoryDrilldown(catId, range.startMillis, range.endExclusiveMillis)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            SectionHeader(title = "Top Spending ($periodLabel)")
+                            topBreakdown.forEach { catItem ->
+                                val barColor = Color(catItem.category.colorArgb.toInt())
+                                val pct = catItem.percentage.toFloat().coerceIn(0f, 100f)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            val range = analytics?.periodRange ?: return@clickable
+                                            onCategoryDrilldown(catItem.category.id, range.startMillis, range.endExclusiveMillis)
+                                        }
+                                        .padding(vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            CategoryBadge(
+                                                iconKey = catItem.category.iconKey,
+                                                colorArgb = catItem.category.colorArgb,
+                                                size = 34.dp,
+                                                iconSize = 18.dp
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = catItem.category.name,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${AnalyticsCalculator.roundPercentOneDecimal(catItem.percentage)} · ${catItem.transactionCount} tx",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = MoneyFormatter.formatInr(catItem.totalPaise, trimZeroPaise = trimDecimals),
+                                            style = SpendWiseTextStyles.AmountRow,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { (pct / 100f).coerceIn(0f, 1f) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(4.dp)),
+                                        color = barColor,
+                                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                    )
                                 }
-                            )
+                            }
                         }
                     }
                 }
             }
 
+            if (topBreakdown.isNotEmpty()) {
+                item(key = "top_recent_divider") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f),
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                        Text(
+                            text = if (state.isCurrentMonth) "RECENT" else periodLabel.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f),
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                    }
+                }
+            }
+
             item(key = "recent_transactions") {
-                val displayedTxs = state.recentTransactions
+                val allRecent = state.recentTransactions
+                val displayedTxs = allRecent.take(visibleRecentCount)
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
@@ -443,6 +740,17 @@ fun HomeScreen(
                                     )
                                 }
                             }
+                            if (allRecent.size > displayedTxs.size) {
+                                TextButton(
+                                    onClick = { visibleRecentCount += 6 },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp)
+                                        .testTag("home_recent_load_more")
+                                ) {
+                                    Text("Show more (${displayedTxs.size} of ${allRecent.size})")
+                                }
+                            }
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                     }
@@ -452,12 +760,99 @@ fun HomeScreen(
     }
 
     detailPayload?.let { MetricDetailBottomSheet(payload = it, onDismiss = { detailPayload = null }) }
+
+    if (showDatePickerDialog) {
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = activeDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePickerDialog = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pickerState.selectedDateMillis?.let { ms ->
+                            val picked = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                            onReferenceDateChange(picked)
+                        }
+                        showDatePickerDialog = false
+                    },
+                    modifier = Modifier.testTag("home_date_picker_apply_button")
+                ) {
+                    Text("Apply")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (!state.isCurrentMonth) {
+                        TextButton(
+                            onClick = {
+                                onResetReferenceDate()
+                                showDatePickerDialog = false
+                            }
+                        ) {
+                            Text("Reset Today")
+                        }
+                    }
+                    TextButton(onClick = { showDatePickerDialog = false }) {
+                        Text("Cancel")
+                    }
+                }
+            }
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = {
+                            onReferenceDateChange(activeDate.minusMonths(1))
+                            showDatePickerDialog = false
+                        }
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = "Previous month",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text("Prev month")
+                    }
+                    TextButton(
+                        onClick = {
+                            onReferenceDateChange(activeDate.plusMonths(1))
+                            showDatePickerDialog = false
+                        }
+                    ) {
+                        Text("Next month")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Next month",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                DatePicker(
+                    state = pickerState,
+                    title = {
+                        Text(
+                            text = "View app data for date / month",
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(start = 24.dp, top = 12.dp)
+                        )
+                    }
+                )
+            }
+        }
+    }
 }
 
 @Composable
 private fun HybridInvestmentsCard(
     summary: StockPortfolioSnapshot,
-    hideBalances: Boolean,
     trimDecimals: Boolean,
     onAddStockClick: () -> Unit,
     onCardClick: () -> Unit
@@ -511,7 +906,7 @@ private fun HybridInvestmentsCard(
                     Column(modifier = Modifier.padding(10.dp)) {
                         Text("Invested", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
-                            text = if (hideBalances) MASKED_INR else MoneyFormatter.formatInr(summary.totalInvestedAllTimePaise, trimZeroPaise = trimDecimals),
+                            text = MoneyFormatter.formatInr(summary.totalInvestedAllTimePaise, trimZeroPaise = trimDecimals),
                             style = SpendWiseTextStyles.AmountSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
@@ -528,7 +923,7 @@ private fun HybridInvestmentsCard(
                         Text("Net P&L", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         val isGain = summary.netPnlPaise >= 0L
                         Text(
-                            text = if (hideBalances) MASKED_INR else MoneyFormatter.formatInr(summary.netPnlPaise, showPlusSign = isGain, trimZeroPaise = trimDecimals),
+                            text = MoneyFormatter.formatInr(summary.netPnlPaise, showPlusSign = isGain, trimZeroPaise = trimDecimals),
                             style = SpendWiseTextStyles.AmountSmall,
                             color = if (isGain) semantic.income else semantic.expense,
                             maxLines = 1,
@@ -544,7 +939,6 @@ private fun HybridInvestmentsCard(
 @Composable
 private fun LowBudgetsAlertCard(
     alerts: List<BudgetProgress>,
-    hideBalances: Boolean,
     trimDecimals: Boolean,
     onOpenBudgets: () -> Unit
 ) {
@@ -603,9 +997,7 @@ private fun LowBudgetsAlertCard(
                 val barColor = if (isOver) semantic.expense else semantic.warning
                 val title = progress.category?.name ?: "Overall Monthly Budget"
                 val pctText = AnalyticsCalculator.roundPercentOneDecimal(progress.percentageUsed)
-                val statusDetail = if (hideBalances) {
-                    "$pctText used"
-                } else if (isOver) {
+                val statusDetail = if (isOver) {
                     "Over by ${MoneyFormatter.formatInr(abs(progress.remainingPaise), trimZeroPaise = trimDecimals)}"
                 } else {
                     "${MoneyFormatter.formatInr(progress.remainingPaise, trimZeroPaise = trimDecimals)} left"
@@ -704,7 +1096,6 @@ private fun LowBudgetsAlertCard(
 private fun BalanceHealthAlertCard(
     health: BalanceHealth,
     showBudgetButton: Boolean,
-    hideBalances: Boolean,
     trimDecimals: Boolean,
     onOpenBudgets: () -> Unit
 ) {
@@ -718,12 +1109,12 @@ private fun BalanceHealthAlertCard(
     } else {
         "Low Money Indicator"
     }
-    val availText = if (hideBalances) MASKED_INR else MoneyFormatter.formatInr(health.availableBalancePaise, trimZeroPaise = trimDecimals)
+    val availText = MoneyFormatter.formatInr(health.availableBalancePaise, trimZeroPaise = trimDecimals)
     val thresholdText = MoneyFormatter.formatInr(health.lowBalanceThresholdPaise, trimZeroPaise = true)
 
     val message = if (isInsufficient) {
         if (health.availableBalancePaise < 0L) {
-            val overAmt = if (hideBalances) MASKED_INR else MoneyFormatter.formatInr(abs(health.availableBalancePaise), trimZeroPaise = trimDecimals)
+            val overAmt = MoneyFormatter.formatInr(abs(health.availableBalancePaise), trimZeroPaise = trimDecimals)
             if (health.hasMonthlyBudget) {
                 "Your spending this month exceeds your monthly budget by $overAmt. Adjust your budget in Budgets or add income."
             } else {
@@ -794,7 +1185,6 @@ private fun HeroSummaryCard(
     overallMonthlyBudget: BudgetProgress?,
     showBudgetControls: Boolean,
     showLowMoneyBadges: Boolean,
-    hideBalances: Boolean,
     trimDecimals: Boolean,
     onOpenBudgets: () -> Unit,
     onHeroClick: () -> Unit,
@@ -814,7 +1204,6 @@ private fun HeroSummaryCard(
     val heroTitle = if (balanceHealth.hasMonthlyBudget) "Remaining Monthly Budget" else "Monthly Balance"
     val heroAmountPaise = balanceHealth.availableBalancePaise
     val subtitleText = when {
-        hideBalances -> "Monthly budget summary hidden in privacy mode"
         balanceHealth.hasMonthlyBudget && balanceHealth.totalIncomePaise > 0L -> {
             val bText = MoneyFormatter.formatInr(balanceHealth.monthlyBudgetPaise, trimZeroPaise = trimDecimals)
             val iText = MoneyFormatter.formatInr(balanceHealth.totalIncomePaise, trimZeroPaise = trimDecimals)
@@ -916,7 +1305,7 @@ private fun HeroSummaryCard(
             Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = if (hideBalances) MASKED_INR else MoneyFormatter.formatInr(heroAmountPaise, trimZeroPaise = trimDecimals),
+                text = MoneyFormatter.formatInr(heroAmountPaise, trimZeroPaise = trimDecimals),
                 style = SpendWiseTextStyles.AmountHero,
                 color = Color.White,
                 maxLines = 1,
@@ -973,7 +1362,7 @@ private fun HeroSummaryCard(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = if (hideBalances) MASKED_INR else MoneyFormatter.formatInr(totals.incomePaise, trimZeroPaise = trimDecimals),
+                        text = MoneyFormatter.formatInr(totals.incomePaise, trimZeroPaise = trimDecimals),
                         style = SpendWiseTextStyles.AmountCard,
                         color = Color.White,
                         maxLines = 1,
@@ -1015,7 +1404,7 @@ private fun HeroSummaryCard(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = if (hideBalances) MASKED_INR else MoneyFormatter.formatInr(totals.expensePaise, trimZeroPaise = trimDecimals),
+                        text = MoneyFormatter.formatInr(totals.expensePaise, trimZeroPaise = trimDecimals),
                         style = SpendWiseTextStyles.AmountCard,
                         color = Color.White,
                         maxLines = 1,
@@ -1049,7 +1438,7 @@ private fun HeroSummaryCard(
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = "Today: ${if (hideBalances) MASKED_INR else MoneyFormatter.formatInr(todaySpendPaise, trimZeroPaise = true)}",
+                        text = "Today: ${MoneyFormatter.formatInr(todaySpendPaise, trimZeroPaise = true)}",
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White
                     )
@@ -1072,7 +1461,6 @@ private fun HeroSummaryCard(
                         )
                         val budgetLabel = when {
                             overallMonthlyBudget == null -> "Set Budget"
-                            hideBalances -> "Budget: $MASKED_INR"
                             overallMonthlyBudget.remainingPaise < 0L ->
                                 "Over ${MoneyFormatter.formatInr(abs(overallMonthlyBudget.remainingPaise), trimZeroPaise = true)}"
                             else ->

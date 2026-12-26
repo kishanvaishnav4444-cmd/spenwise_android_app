@@ -100,10 +100,9 @@ fun LoanModeHomeScreen(
 ) {
     val semantic = SpendWiseThemeExtras.colors
     val snapshot = state.snapshot
-    val hide = state.settings.hideBalances
     val trimZero = !state.settings.showDecimals
     fun fmt(paise: Long, plus: Boolean = false) =
-        if (hide) "••••" else MoneyFormatter.formatInr(paise, showPlusSign = plus, trimZeroPaise = trimZero)
+        MoneyFormatter.formatInr(paise, showPlusSign = plus, trimZeroPaise = trimZero)
 
     var directionFilter by remember { mutableStateOf<LoanDirection?>(null) }
     var editingLoan by remember { mutableStateOf<LoanEntity?>(null) }

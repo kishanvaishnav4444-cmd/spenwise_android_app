@@ -1213,6 +1213,7 @@ object AnalyticsCalculator {
         zoneId: ZoneId = ZoneId.systemDefault()
     ): List<TransactionEntity> {
         val q = filter.searchQuery.trim()
+        val hasExplicitMonthYear = filter.selectedMonth != null || filter.selectedYear != null
         val filtered = transactions.asSequence().filter { tx ->
             if (q.isNotEmpty()) {
                 val matchesTitle = tx.title.contains(q, ignoreCase = true)
@@ -1220,20 +1221,29 @@ object AnalyticsCalculator {
                 val matchesNotes = tx.notes.contains(q, ignoreCase = true)
                 val matchesTags = tx.tags.contains(q, ignoreCase = true)
                 val matchesMethod = tx.displayPaymentMethodLabel.contains(q, ignoreCase = true)
-                val matchesBank = tx.bankName.contains(q, ignoreCase = true) || tx.bankKey.contains(q, ignoreCase = true)
+                val matchesBank = tx.bankName.trim().contains(q, ignoreCase = true) ||
+                    tx.bankKey.trim().contains(q, ignoreCase = true)
                 if (!matchesTitle && !matchesDesc && !matchesNotes && !matchesTags && !matchesMethod && !matchesBank) return@filter false
             }
             if (filter.type != null && tx.type != filter.type) return@filter false
             if (filter.categoryId != null && tx.categoryId != filter.categoryId) return@filter false
             if (filter.paymentMethod != null && tx.paymentMethod != filter.paymentMethod) return@filter false
             if (!filter.paymentMethodName.isNullOrBlank() &&
-                !tx.displayPaymentMethodLabel.equals(filter.paymentMethodName, ignoreCase = true)
+                !tx.displayPaymentMethodLabel.trim().equals(filter.paymentMethodName.trim(), ignoreCase = true)
             ) return@filter false
-            if (!filter.bankKey.isNullOrBlank() &&
-                !tx.bankKey.equals(filter.bankKey, ignoreCase = true)
-            ) return@filter false
-            if (filter.startDateMillis != null && tx.timestampMillis < filter.startDateMillis) return@filter false
-            if (filter.endDateExclusiveMillis != null && tx.timestampMillis >= filter.endDateExclusiveMillis) return@filter false
+            if (!filter.bankKey.isNullOrBlank()) {
+                val targetBank = filter.bankKey.trim()
+                val bankMatches = tx.bankKey.trim().equals(targetBank, ignoreCase = true) ||
+                    tx.bankName.trim().equals(targetBank, ignoreCase = true)
+                if (!bankMatches) return@filter false
+            }
+            // When actively typing a search query (without an explicit month/year chip pinned),
+            // search across ALL months so older or custom-bank transactions are always discoverable.
+            val applyDateRange = q.isEmpty() || hasExplicitMonthYear
+            if (applyDateRange) {
+                if (filter.startDateMillis != null && tx.timestampMillis < filter.startDateMillis) return@filter false
+                if (filter.endDateExclusiveMillis != null && tx.timestampMillis >= filter.endDateExclusiveMillis) return@filter false
+            }
             if (filter.selectedMonth != null || filter.selectedYear != null) {
                 val localDate = DateUtils.toLocalDate(tx.timestampMillis, zoneId)
                 if (filter.selectedYear != null && localDate.year != filter.selectedYear) return@filter false

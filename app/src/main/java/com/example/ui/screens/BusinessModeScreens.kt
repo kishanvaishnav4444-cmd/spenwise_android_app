@@ -98,10 +98,9 @@ fun BusinessModeHomeScreen(
 ) {
     val semantic = SpendWiseThemeExtras.colors
     val snapshot = state.snapshot
-    val hide = state.settings.hideBalances
     val trimZero = !state.settings.showDecimals
     fun fmt(paise: Long, plus: Boolean = false) =
-        if (hide) "••••" else MoneyFormatter.formatInr(paise, showPlusSign = plus, trimZeroPaise = trimZero)
+        MoneyFormatter.formatInr(paise, showPlusSign = plus, trimZeroPaise = trimZero)
 
     var filter by remember { mutableStateOf(BusinessFilter.ALL) }
     var editingEntry by remember { mutableStateOf<BusinessEntryEntity?>(null) }

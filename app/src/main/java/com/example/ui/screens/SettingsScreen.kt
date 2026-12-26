@@ -46,7 +46,11 @@ import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.ColorLens
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.FormatColorText
+import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
@@ -58,7 +62,6 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
@@ -125,7 +128,10 @@ import com.example.data.local.entity.UserBankEntity
 import com.example.domain.model.AppSettings
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
+import com.example.domain.model.FontSizeOption
+import com.example.domain.model.FontStyleOption
 import com.example.domain.model.IconColorTheme
+import com.example.domain.model.IconPackOption
 import com.example.domain.model.ModeSpecificSettings
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.SpecializedModeType
@@ -173,6 +179,9 @@ fun SettingsScreen(
     onThemePaletteChange: (ThemePalette) -> Unit,
     onTextColorThemeChange: (TextColorTheme) -> Unit,
     onIconColorThemeChange: (IconColorTheme) -> Unit,
+    onFontStyleChange: (FontStyleOption) -> Unit = {},
+    onFontSizeChange: (FontSizeOption) -> Unit = {},
+    onIconPackChange: (IconPackOption) -> Unit = {},
     onDateFormatChange: (DateFormatOption) -> Unit,
     onFirstDayChange: (FirstDayOfWeekOption) -> Unit,
     onBiometricToggle: (Boolean) -> Unit,
@@ -182,7 +191,6 @@ fun SettingsScreen(
     onBlockInsufficientToggle: (Boolean) -> Unit,
     onDefaultPaymentMethodChange: (PaymentMethod) -> Unit,
     onDefaultTransactionTypeChange: (TransactionType) -> Unit,
-    onHideBalancesToggle: (Boolean) -> Unit,
     onShowDecimalsToggle: (Boolean) -> Unit,
     onConfirmBeforeDeleteToggle: (Boolean) -> Unit,
     onStockDefaultExchangeChange: (StockExchange) -> Unit,
@@ -202,6 +210,8 @@ fun SettingsScreen(
     onOpenPaymentMethods: () -> Unit = {},
     onOpenBanks: () -> Unit = {},
     onOpenTrash: () -> Unit = {},
+    onOpenMonthlyArchives: () -> Unit = {},
+    monthlyArchiveCount: Int = 0,
     paymentMethods: List<CustomPaymentMethodEntity> = emptyList(),
     banks: List<UserBankEntity> = emptyList(),
     deletedTransactionCount: Int = 0,
@@ -242,6 +252,9 @@ fun SettingsScreen(
     var showPaletteDialog by remember { mutableStateOf(false) }
     var showTextColorDialog by remember { mutableStateOf(false) }
     var showIconColorDialog by remember { mutableStateOf(false) }
+    var showFontStyleDialog by remember { mutableStateOf(false) }
+    var showFontSizeDialog by remember { mutableStateOf(false) }
+    var showIconPackDialog by remember { mutableStateOf(false) }
     var showReminderScheduleDialog by remember { mutableStateOf(false) }
     var showDateFormatDialog by remember { mutableStateOf(false) }
     var showFirstDayDialog by remember { mutableStateOf(false) }
@@ -624,13 +637,28 @@ fun SettingsScreen(
                     )
                 }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                SettingsToggleRow(
-                    icon = Icons.Rounded.VisibilityOff,
-                    title = "Privacy Mode (Hide Balances)",
-                    subtitle = "Mask rupee totals on the Home dashboard",
-                    checked = settings.hideBalances,
-                    onCheckedChange = onHideBalancesToggle,
-                    testTag = "settings_hide_balances_switch"
+                SettingsRow(
+                    icon = Icons.Rounded.FontDownload,
+                    title = "Font Style",
+                    subtitle = "${settings.fontStyle.label} · ${settings.fontStyle.description}",
+                    onClick = { showFontStyleDialog = true },
+                    testTag = "settings_font_style_row"
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsRow(
+                    icon = Icons.Rounded.FormatSize,
+                    title = "Font Size",
+                    subtitle = "${settings.fontSize.label} (${settings.fontSize.description})",
+                    onClick = { showFontSizeDialog = true },
+                    testTag = "settings_font_size_row"
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsRow(
+                    icon = Icons.Rounded.GridView,
+                    title = "Icon Pack",
+                    subtitle = "${settings.iconPack.label} · ${settings.iconPack.description}",
+                    onClick = { showIconPackDialog = true },
+                    testTag = "settings_icon_pack_row"
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 SettingsToggleRow(
@@ -1110,6 +1138,19 @@ fun SettingsScreen(
                     testTag = "settings_full_backup_row"
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                val retentionSummary = if (settings.dataRetentionMonths <= 0) {
+                    "Keep Forever"
+                } else {
+                    "Last ${settings.dataRetentionMonths} months"
+                }
+                SettingsRow(
+                    icon = Icons.Rounded.FolderZip,
+                    title = "Monthly Archives & Retention",
+                    subtitle = "$retentionSummary · ${monthlyArchiveCount} month file${if (monthlyArchiveCount == 1) "" else "s"} available",
+                    onClick = onOpenMonthlyArchives,
+                    testTag = "settings_monthly_archives_row"
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 SettingsRow(
                     icon = Icons.Rounded.Restore,
                     title = "Restore from Backup",
@@ -1202,6 +1243,42 @@ fun SettingsScreen(
                 showIconColorDialog = false
             },
             onDismiss = { showIconColorDialog = false }
+        )
+    }
+
+    // Font Style Picker Dialog
+    if (showFontStyleDialog) {
+        FontStylePickerDialog(
+            selected = settings.fontStyle,
+            onSelect = { style ->
+                onFontStyleChange(style)
+                showFontStyleDialog = false
+            },
+            onDismiss = { showFontStyleDialog = false }
+        )
+    }
+
+    // Font Size Picker Dialog
+    if (showFontSizeDialog) {
+        FontSizePickerDialog(
+            selected = settings.fontSize,
+            onSelect = { size ->
+                onFontSizeChange(size)
+                showFontSizeDialog = false
+            },
+            onDismiss = { showFontSizeDialog = false }
+        )
+    }
+
+    // Icon Pack Picker Dialog
+    if (showIconPackDialog) {
+        IconPackPickerDialog(
+            selected = settings.iconPack,
+            onSelect = { pack ->
+                onIconPackChange(pack)
+                showIconPackDialog = false
+            },
+            onDismiss = { showIconPackDialog = false }
         )
     }
 
@@ -1691,8 +1768,8 @@ fun SettingsScreen(
     if (showResetSettingsConfirm) {
         AlertDialog(
             onDismissRequest = { showResetSettingsConfirm = false },
-            title = { Text("Reset settings to defaults?") },
-            text = { Text("Your theme, alerts, defaults, and display preferences will return to defaults. All transactions, categories, and budgets stay untouched.") },
+            title = { Text("Reset settings & restore defaults?") },
+            text = { Text("Your theme, font, icon pack, alerts, and preferences will reset to defaults. Any deleted or disabled default categories, UPI/Cash payment methods, and default banks (ICICI, BoB, SBI) will also be restored. All your transactions stay completely untouched.") },
             confirmButton = {
                 TextButton(onClick = {
                     showResetSettingsConfirm = false

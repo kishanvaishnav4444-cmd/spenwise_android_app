@@ -6,7 +6,10 @@ import com.example.data.local.entity.TransactionEntity
 import com.example.domain.model.AppSettings
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
+import com.example.domain.model.FontSizeOption
+import com.example.domain.model.FontStyleOption
 import com.example.domain.model.IconColorTheme
+import com.example.domain.model.IconPackOption
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
@@ -31,12 +34,16 @@ data class BackupSettingsDto(
     val blockInsufficientBalance: Boolean = false,
     val defaultPaymentMethod: String = PaymentMethod.UPI.name,
     val defaultTransactionType: String = TransactionType.EXPENSE.name,
-    val hideBalances: Boolean = false,
     val showDecimals: Boolean = true,
     val confirmBeforeDelete: Boolean = true,
     val themePalette: String = ThemePalette.EMERALD.name,
     val textColorTheme: String = TextColorTheme.DEFAULT.name,
     val iconColorTheme: String = IconColorTheme.THEME_MATCHED.name,
+    val fontStyle: String = FontStyleOption.DEFAULT.name,
+    val fontSize: String = FontSizeOption.NORMAL.name,
+    val iconPack: String = IconPackOption.ROUNDED.name,
+    val dataRetentionMonths: Int = 0,
+    val autoArchiveEnabled: Boolean = true,
     val dailyReminderEnabled: Boolean = false,
     val dailyReminderCount: Int = 1,
     val dailyReminderTimes: List<String> = AppSettings.DEFAULT_REMINDER_TIMES
@@ -137,12 +144,16 @@ object BackupManager {
                 blockInsufficientBalance = settings.blockInsufficientBalance,
                 defaultPaymentMethod = settings.defaultPaymentMethod.name,
                 defaultTransactionType = settings.defaultTransactionType.name,
-                hideBalances = settings.hideBalances,
                 showDecimals = settings.showDecimals,
                 confirmBeforeDelete = settings.confirmBeforeDelete,
                 themePalette = settings.themePalette.name,
                 textColorTheme = settings.textColorTheme.name,
                 iconColorTheme = settings.iconColorTheme.name,
+                fontStyle = settings.fontStyle.name,
+                fontSize = settings.fontSize.name,
+                iconPack = settings.iconPack.name,
+                dataRetentionMonths = settings.dataRetentionMonths,
+                autoArchiveEnabled = settings.autoArchiveEnabled,
                 dailyReminderEnabled = settings.dailyReminderEnabled,
                 dailyReminderCount = settings.dailyReminderCount,
                 dailyReminderTimes = settings.dailyReminderTimes
@@ -321,6 +332,12 @@ object BackupManager {
             .getOrDefault(TextColorTheme.DEFAULT)
         val iconTheme = runCatching { IconColorTheme.valueOf(payload.settings.iconColorTheme) }
             .getOrDefault(IconColorTheme.THEME_MATCHED)
+        val fontStyle = runCatching { FontStyleOption.valueOf(payload.settings.fontStyle) }
+            .getOrDefault(FontStyleOption.DEFAULT)
+        val fontSize = runCatching { FontSizeOption.valueOf(payload.settings.fontSize) }
+            .getOrDefault(FontSizeOption.NORMAL)
+        val iconPack = runCatching { IconPackOption.valueOf(payload.settings.iconPack) }
+            .getOrDefault(IconPackOption.ROUNDED)
         val safeTimes = payload.settings.dailyReminderTimes
             .filter { it.matches(Regex("^\\d{2}:\\d{2}$")) }
             .takeIf { it.isNotEmpty() }
@@ -334,6 +351,9 @@ object BackupManager {
                     themePalette = palette,
                     textColorTheme = textTheme,
                     iconColorTheme = iconTheme,
+                    fontStyle = fontStyle,
+                    fontSize = fontSize,
+                    iconPack = iconPack,
                     dateFormat = dateFormat,
                     firstDayOfWeek = firstDayOfWeek,
                     biometricLockEnabled = payload.settings.biometricLockEnabled,
@@ -344,9 +364,10 @@ object BackupManager {
                     blockInsufficientBalance = payload.settings.blockInsufficientBalance,
                     defaultPaymentMethod = defaultMethod,
                     defaultTransactionType = defaultType,
-                    hideBalances = payload.settings.hideBalances,
                     showDecimals = payload.settings.showDecimals,
                     confirmBeforeDelete = payload.settings.confirmBeforeDelete,
+                    dataRetentionMonths = payload.settings.dataRetentionMonths.coerceIn(0, 120),
+                    autoArchiveEnabled = payload.settings.autoArchiveEnabled,
                     dailyReminderEnabled = payload.settings.dailyReminderEnabled,
                     dailyReminderCount = payload.settings.dailyReminderCount.coerceIn(1, 4),
                     dailyReminderTimes = safeTimes

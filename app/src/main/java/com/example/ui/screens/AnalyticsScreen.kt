@@ -71,6 +71,7 @@ import com.example.domain.model.PaymentMethod
 import com.example.domain.model.PeriodType
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
+import com.example.ui.components.CategoryDonutChart
 import com.example.ui.components.CategorySpendingBarChart
 import com.example.ui.components.CumulativeSpendVsBudgetChart
 import com.example.ui.components.CustomDateRangeDialog
@@ -101,6 +102,7 @@ fun AnalyticsScreen(
     onShiftPeriod: (Long) -> Unit,
     onResetPeriod: () -> Unit,
     onPaymentMethodDrilldown: (PaymentMethod, Long, Long) -> Unit,
+    onCategoryDrilldown: (Long, Long, Long) -> Unit = { _, _, _ -> },
     onTransactionClick: (Long) -> Unit,
     onAddTransactionClick: () -> Unit,
     bottomContentPadding: Dp = 0.dp,
@@ -391,6 +393,30 @@ fun AnalyticsScreen(
                             snapshot = snapshot,
                             forecast = forecast,
                             trimZeroPaise = trimZeroPaise
+                        )
+                    }
+                }
+            }
+
+            // Category Spending Breakdown Donut Chart (first chart in Analytics)
+            if (snapshot.categoryBreakdown.isNotEmpty()) {
+                item(key = "category_donut_card") {
+                    AnalyticsChartCard(
+                        title = "Category Breakdown (Donut)",
+                        subtitle = "Tap any slice or legend item to filter those transactions"
+                    ) {
+                        CategoryDonutChart(
+                            categories = snapshot.categoryBreakdown,
+                            totalExpensePaise = snapshot.totals.expensePaise,
+                            maxLegendItems = 6,
+                            trimZeroPaise = trimZeroPaise,
+                            onCategoryClick = { catId ->
+                                onCategoryDrilldown(
+                                    catId,
+                                    snapshot.periodRange.startMillis,
+                                    snapshot.periodRange.endExclusiveMillis
+                                )
+                            }
                         )
                     }
                 }

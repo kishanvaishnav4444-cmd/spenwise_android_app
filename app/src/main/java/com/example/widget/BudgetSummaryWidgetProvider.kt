@@ -114,22 +114,10 @@ class BudgetSummaryWidgetProvider : AppWidgetProvider() {
                 )
                 val monthLabel = ym.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH))
                 val trimDecimals = !effectiveSettings.showDecimals
-                val primaryText = if (effectiveSettings.hideBalances) {
-                    "₹ ••••••"
-                } else {
-                    MoneyFormatter.formatInr(snapshot.currentPortfolioValuePaise, trimZeroPaise = trimDecimals)
-                }
-                val investedText = if (effectiveSettings.hideBalances) {
-                    "••••"
-                } else {
-                    MoneyFormatter.formatCompactInr(snapshot.totalInvestedAllTimePaise)
-                }
+                val primaryText = MoneyFormatter.formatInr(snapshot.currentPortfolioValuePaise, trimZeroPaise = trimDecimals)
+                val investedText = MoneyFormatter.formatCompactInr(snapshot.totalInvestedAllTimePaise)
                 val pnlSign = if (snapshot.netPnlPaise >= 0L) "+" else "-"
-                val pnlText = if (effectiveSettings.hideBalances) {
-                    "••••"
-                } else {
-                    "$pnlSign${MoneyFormatter.formatCompactInr(abs(snapshot.netPnlPaise))}"
-                }
+                val pnlText = "$pnlSign${MoneyFormatter.formatCompactInr(abs(snapshot.netPnlPaise))}"
                 val roiText = String.format(Locale.ENGLISH, "%+.1f%%", snapshot.overallReturnPercent)
                 val alertState = when {
                     snapshot.stopLossAlerts.isNotEmpty() -> BudgetAlertState.EXCEEDED
@@ -187,7 +175,7 @@ class BudgetSummaryWidgetProvider : AppWidgetProvider() {
             )
             val categoriesById = db.categoryDao().getForModeSnapshot(activeMode.id).associateBy { it.id }
 
-            val rawBudgetState = BudgetWidgetCalculator.compute(
+            val budgetState = BudgetWidgetCalculator.compute(
                 monthBudgets = monthBudgets,
                 monthTransactions = monthTransactions,
                 categoriesById = categoriesById,
@@ -200,11 +188,6 @@ class BudgetSummaryWidgetProvider : AppWidgetProvider() {
                     0L
                 }
             )
-            val budgetState = if (effectiveSettings.hideBalances) {
-                rawBudgetState.copy(primaryAmountText = "₹ ••••••")
-            } else {
-                rawBudgetState
-            }
 
             return ThemedWidgetRenderState(
                 budgetState = budgetState,
@@ -340,6 +323,13 @@ class BudgetSummaryWidgetProvider : AppWidgetProvider() {
             ThemePalette.CRIMSON_RUBY -> Triple(0xFF5C0C1A.toInt(), 0xFF8A162B.toInt(), 0xFFB3253E.toInt())
             ThemePalette.AMBER_BRONZE -> Triple(0xFF593106.toInt(), 0xFF854B0D.toInt(), 0xFFB36818.toInt())
             ThemePalette.SLATE_GRAPHITE -> Triple(0xFF1C2733.toInt(), 0xFF2F4054.toInt(), 0xFF455D78.toInt())
+            ThemePalette.TITANIUM_SILVER -> Triple(0xFF232B36.toInt(), 0xFF3D4B5E.toInt(), 0xFF60748E.toInt())
+            ThemePalette.BRUSHED_COPPER -> Triple(0xFF3D1E10.toInt(), 0xFF6E351B.toInt(), 0xFF9E5129.toInt())
+            ThemePalette.CHAMPAGNE_PLATINUM -> Triple(0xFF2B2823.toInt(), 0xFF4D473D.toInt(), 0xFF7D6F51.toInt())
+            ThemePalette.GUNMETAL_DARK -> Triple(0xFF11191E.toInt(), 0xFF24343D.toInt(), 0xFF354F5E.toInt())
+            ThemePalette.AMOLED_BLACK -> Triple(0xFF000000.toInt(), 0xFF0B1F14.toInt(), 0xFF0D3D24.toInt())
+            ThemePalette.AMOLED_CYAN -> Triple(0xFF000000.toInt(), 0xFF052126.toInt(), 0xFF08424D.toInt())
+            ThemePalette.AMOLED_GOLD -> Triple(0xFF000000.toInt(), 0xFF1F1807.toInt(), 0xFF3D2E08.toInt())
         }
 
         private fun blendColor(from: Int, to: Int, ratio: Float): Int {

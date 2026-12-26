@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
@@ -74,12 +76,14 @@ import com.example.R
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.domain.model.DateFormatOption
+import com.example.domain.model.IconPackOption
 import com.example.domain.model.PeriodType
 import com.example.domain.model.TransactionType
 import com.example.domain.util.CategoryIcons
 import com.example.domain.util.DateUtils
 import com.example.domain.util.MoneyFormatter
 import com.example.domain.util.ValidationUtils
+import com.example.ui.theme.LocalIconPack
 import com.example.ui.theme.SpendWiseTextStyles
 import com.example.ui.theme.SpendWiseThemeExtras
 import java.time.Instant
@@ -200,20 +204,119 @@ fun CategoryBadge(
     size: Dp = 44.dp,
     iconSize: Dp = 22.dp
 ) {
-    val tint = Color(colorArgb.toInt())
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(RoundedCornerShape(14.dp))
-            .background(tint.copy(alpha = 0.14f)),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = CategoryIcons.iconFor(iconKey),
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(iconSize)
-        )
+    val categoryColor = Color(colorArgb.toInt())
+    val themeAccent = SpendWiseThemeExtras.colors.iconAccent
+    val primary = MaterialTheme.colorScheme.primary
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    val iconPack = LocalIconPack.current
+    val glyph = CategoryIcons.iconFor(iconKey, iconPack)
+
+    when (iconPack) {
+        IconPackOption.ROUNDED -> {
+            Box(
+                modifier = modifier
+                    .size(size)
+                    .clip(CircleShape)
+                    .background(categoryColor.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = glyph,
+                    contentDescription = null,
+                    tint = categoryColor,
+                    modifier = Modifier.size(iconSize)
+                )
+            }
+        }
+        IconPackOption.OUTLINED -> {
+            Box(
+                modifier = modifier
+                    .size(size)
+                    .clip(RoundedCornerShape(11.dp))
+                    .border(BorderStroke(1.6.dp, categoryColor.copy(alpha = 0.85f)), RoundedCornerShape(11.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = glyph,
+                    contentDescription = null,
+                    tint = categoryColor,
+                    modifier = Modifier.size(iconSize)
+                )
+            }
+        }
+        IconPackOption.SHARP -> {
+            val shape = CutCornerShape(8.dp)
+            Box(
+                modifier = modifier
+                    .size(size)
+                    .clip(shape)
+                    .background(categoryColor.copy(alpha = 0.12f))
+                    .border(BorderStroke(1.2.dp, categoryColor.copy(alpha = 0.55f)), shape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = glyph,
+                    contentDescription = null,
+                    tint = categoryColor,
+                    modifier = Modifier.size(iconSize)
+                )
+            }
+        }
+        IconPackOption.FILLED -> {
+            Box(
+                modifier = modifier
+                    .size(size)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(categoryColor),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = glyph,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(iconSize)
+                )
+            }
+        }
+        IconPackOption.MINIMAL -> {
+            Box(
+                modifier = modifier.size(size),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = glyph,
+                    contentDescription = null,
+                    tint = themeAccent,
+                    modifier = Modifier.size(iconSize + 3.dp)
+                )
+            }
+        }
+        IconPackOption.DUOTONE -> {
+            val outerShape = RoundedCornerShape(14.dp)
+            Box(
+                modifier = modifier
+                    .size(size)
+                    .clip(outerShape)
+                    .background(primaryContainer.copy(alpha = 0.72f))
+                    .border(BorderStroke(1.4.dp, primary.copy(alpha = 0.45f)), outerShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(size * 0.74f)
+                        .clip(CircleShape)
+                        .background(primary.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = glyph,
+                        contentDescription = null,
+                        tint = themeAccent,
+                        modifier = Modifier.size(iconSize * 0.92f)
+                    )
+                }
+            }
+        }
     }
 }
 

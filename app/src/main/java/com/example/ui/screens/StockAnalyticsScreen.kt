@@ -398,7 +398,6 @@ fun StockAnalyticsScreen(
                     StockEntryRow(
                         entry = entry,
                         dateFormat = state.settings.dateFormat,
-                        hideBalances = false,
                         trimDecimals = trimDecimals,
                         onClick = {
                             inspectedMonth = null

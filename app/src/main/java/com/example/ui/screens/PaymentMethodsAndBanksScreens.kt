@@ -148,13 +148,13 @@ fun PaymentMethodsScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Linked Banks",
+                                text = "Bank Name Tags (Offline Only)",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Bank-linked methods (like UPI) dynamically let you pick a bank on Income & Expense entries.",
+                                text = "Optional labels to note which bank you used. SpendWise never connects to real bank accounts.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -223,7 +223,7 @@ fun PaymentMethodsScreen(
                                 }
                             }
                             Text(
-                                text = if (method.isBankLinked) "Bank-linked · Shows bank selector" else "Direct payment · No bank needed",
+                                text = if (method.isBankLinked) "Shows offline bank tag picker" else "Direct entry · No bank tag",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -368,9 +368,9 @@ private fun PaymentMethodEditorDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("Related to a Bank", style = MaterialTheme.typography.titleSmall)
+                        Text("Show Bank Name Tag", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "Dynamically show the bank selector on Expense & Income pages.",
+                            "Let me pick a saved bank label on Expense & Income forms. No bank account is connected.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -411,13 +411,16 @@ fun BanksManagementScreen(
     onBack: () -> Unit,
     onAddCatalogBank: (IndianBankTemplate) -> Unit,
     onAddCustomBank: (name: String, shortCode: String, primaryColorArgb: Long, secondaryColorArgb: Long, iconKey: String) -> Unit,
+    onUpdateBank: (bank: UserBankEntity, name: String, shortCode: String, primaryColorArgb: Long, secondaryColorArgb: Long, iconKey: String) -> Unit = { _, _, _, _, _, _ -> },
     onToggleBankEnabled: (UserBankEntity, Boolean) -> Unit,
     onDeleteBank: (UserBankEntity) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedSector by remember { mutableStateOf<BankSector?>(null) }
     var showCustomDialog by remember { mutableStateOf(false) }
+    var editingBank by remember { mutableStateOf<UserBankEntity?>(null) }
     var pendingDelete by remember { mutableStateOf<UserBankEntity?>(null) }
+    var catalogPageSize by remember(searchQuery, selectedSector) { mutableIntStateOf(15) }
 
     val addedKeys = remember(banks) { banks.map { it.bankKey }.toSet() }
     val filteredCatalog = remember(searchQuery, selectedSector, addedKeys) {
@@ -430,6 +433,9 @@ fun BanksManagementScreen(
                     template.shortCode.lowercase().contains(q) ||
                     template.sector.label.lowercase().contains(q))
         }
+    }
+    val pagedCatalog = remember(filteredCatalog, catalogPageSize) {
+        filteredCatalog.take(catalogPageSize)
     }
 
     Scaffold(
@@ -510,6 +516,18 @@ fun BanksManagementScreen(
                             onCheckedChange = { onToggleBankEnabled(bank, it) },
                             modifier = Modifier.testTag("toggle_bank_${bank.bankKey}")
                         )
+                        if (bank.isCustom) {
+                            IconButton(
+                                onClick = { editingBank = bank },
+                                modifier = Modifier.testTag("edit_bank_${bank.bankKey}")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Edit,
+                                    contentDescription = "Edit ${bank.name}",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                         if (bank.bankKey !in IndianBanksCatalog.DEFAULT_KEYS) {
                             IconButton(
                                 onClick = { pendingDelete = bank },
@@ -601,7 +619,7 @@ fun BanksManagementScreen(
                     }
                 }
             } else {
-                items(filteredCatalog, key = { "cat_${it.bankKey}" }) { template ->
+                items(pagedCatalog, key = { "cat_${it.bankKey}" }) { template ->
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -665,16 +683,38 @@ fun BanksManagementScreen(
                         }
                     }
                 }
+                if (filteredCatalog.size > pagedCatalog.size) {
+                    item(key = "bank_catalog_load_more") {
+                        TextButton(
+                            onClick = { catalogPageSize += 15 },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("bank_catalog_load_more_button")
+                        ) {
+                            Text("Show more banks (${pagedCatalog.size} of ${filteredCatalog.size})")
+                        }
+                    }
+                }
             }
         }
     }
 
-    if (showCustomDialog) {
+    if (showCustomDialog || editingBank != null) {
+        val currentEdit = editingBank
         AddCustomBankDialog(
-            onDismiss = { showCustomDialog = false },
-            onSave = { name, shortCode, primary, secondary, iconKey ->
-                onAddCustomBank(name, shortCode, primary, secondary, iconKey)
+            existing = currentEdit,
+            onDismiss = {
                 showCustomDialog = false
+                editingBank = null
+            },
+            onSave = { name, shortCode, primary, secondary, iconKey ->
+                if (currentEdit == null) {
+                    onAddCustomBank(name, shortCode, primary, secondary, iconKey)
+                } else {
+                    onUpdateBank(currentEdit, name, shortCode, primary, secondary, iconKey)
+                }
+                showCustomDialog = false
+                editingBank = null
             }
         )
     }
@@ -703,13 +743,18 @@ fun BanksManagementScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AddCustomBankDialog(
+    existing: UserBankEntity? = null,
     onDismiss: () -> Unit,
     onSave: (name: String, shortCode: String, primaryColorArgb: Long, secondaryColorArgb: Long, iconKey: String) -> Unit
 ) {
-    var name by remember { mutableStateOf("") }
-    var shortCode by remember { mutableStateOf("") }
-    var selectedSwatchIndex by remember { mutableIntStateOf(0) }
-    var selectedIconKey by remember { mutableStateOf("monogram") }
+    val initialSwatchIdx = remember(existing) {
+        if (existing == null) 0
+        else BankColorSwatches.PALETTE.indexOfFirst { it.first == existing.primaryColorArgb }.takeIf { it >= 0 } ?: 0
+    }
+    var name by remember(existing) { mutableStateOf(existing?.name ?: "") }
+    var shortCode by remember(existing) { mutableStateOf(existing?.shortCode ?: "") }
+    var selectedSwatchIndex by remember(existing) { mutableIntStateOf(initialSwatchIdx) }
+    var selectedIconKey by remember(existing) { mutableStateOf(existing?.iconKey ?: "monogram") }
     var nameError by remember { mutableStateOf<String?>(null) }
 
     val (primaryColor, secondaryColor) = BankColorSwatches.PALETTE[selectedSwatchIndex]
@@ -719,7 +764,7 @@ private fun AddCustomBankDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add Custom Bank") },
+        title = { Text(if (existing == null) "Add Custom Bank" else "Edit Custom Bank") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -846,7 +891,7 @@ private fun AddCustomBankDialog(
                 },
                 modifier = Modifier.testTag("save_custom_bank_button")
             ) {
-                Text("Add Bank")
+                Text(if (existing == null) "Add Bank" else "Save Changes")
             }
         },
         dismissButton = {

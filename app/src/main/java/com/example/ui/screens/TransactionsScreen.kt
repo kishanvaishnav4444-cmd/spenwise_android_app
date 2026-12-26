@@ -54,7 +54,10 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,6 +66,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -72,7 +78,9 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -122,6 +130,7 @@ fun TransactionsScreen(
     onFilterChange: ((TransactionFilter) -> TransactionFilter) -> Unit,
     onSortChange: (TransactionSortOption) -> Unit,
     onClearAllFilters: () -> Unit,
+    onSetDateScopeAllTime: (Boolean) -> Unit = {},
     onTransactionClick: (Long) -> Unit,
     onSwipeDelete: (TransactionEntity) -> Unit,
     onOpenTrash: () -> Unit = {},
@@ -138,6 +147,11 @@ fun TransactionsScreen(
     var showSortMenu by remember { mutableStateOf(false) }
     var showExportMenu by remember { mutableStateOf(false) }
     var pendingDeleteTx by remember { mutableStateOf<TransactionEntity?>(null) }
+    var visibleTxCount by remember { mutableIntStateOf(25) }
+
+    LaunchedEffect(state.filter, state.filteredCount) {
+        visibleTxCount = 25
+    }
 
     val csvExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
@@ -364,9 +378,56 @@ fun TransactionsScreen(
             shape = RoundedCornerShape(16.dp)
         )
 
+        // Quick Date Scope toggle (This Month / All Time) + cross-month search indicator
+        val isAllTimeScope = state.filter.startDateMillis == null &&
+            state.filter.endDateExclusiveMillis == null &&
+            state.filter.selectedMonth == null &&
+            state.filter.selectedYear == null
+        val scopeMonthLabel = remember(state.filter.startDateMillis, state.filter.selectedMonth, state.filter.selectedYear) {
+            val now = LocalDate.now()
+            val sm = state.filter.selectedMonth
+            val sy = state.filter.selectedYear
+            if (sm != null && sy != null) {
+                if (sm == now.monthValue && sy == now.year) "This Month" else "${DateUtils.formatShortMonth(sm)} $sy"
+            } else if (state.filter.startDateMillis != null) {
+                val sd = DateUtils.toLocalDate(state.filter.startDateMillis)
+                if (sd.monthValue == now.monthValue && sd.year == now.year) "This Month" else "${DateUtils.formatShortMonth(sd.monthValue)} ${sd.year}"
+            } else {
+                "This Month"
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = !isAllTimeScope && state.filter.searchQuery.isBlank(),
+                onClick = { onSetDateScopeAllTime(false) },
+                label = { Text(scopeMonthLabel, style = MaterialTheme.typography.labelMedium) },
+                modifier = Modifier.testTag("tx_scope_this_month_chip")
+            )
+            FilterChip(
+                selected = isAllTimeScope,
+                onClick = { onSetDateScopeAllTime(true) },
+                label = { Text("All Time", style = MaterialTheme.typography.labelMedium) },
+                modifier = Modifier.testTag("tx_scope_all_time_chip")
+            )
+            if (state.filter.searchQuery.isNotBlank() && state.filter.selectedMonth == null && state.filter.selectedYear == null) {
+                Text(
+                    text = "Searching all months",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+
         // Active filter chips
         if (state.filter.hasActiveFilters) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             ActiveFilterChipsRow(
                 filter = state.filter,
                 categoriesById = state.categoriesById,
@@ -440,6 +501,21 @@ fun TransactionsScreen(
                 }
             }
         } else {
+            val totalEntriesInGroups = remember(state.groups) { state.groups.sumOf { it.transactions.size } }
+            val paginatedGroups = remember(state.groups, visibleTxCount) {
+                var remaining = visibleTxCount
+                val result = mutableListOf<Pair<com.example.domain.analytics.TransactionDayGroup, List<TransactionEntity>>>()
+                for (group in state.groups) {
+                    if (remaining <= 0) break
+                    val slice = group.transactions.take(remaining)
+                    if (slice.isNotEmpty()) {
+                        result.add(group to slice)
+                        remaining -= slice.size
+                    }
+                }
+                result
+            }
+            val shownCount = remember(paginatedGroups) { paginatedGroups.sumOf { it.second.size } }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -452,7 +528,7 @@ fun TransactionsScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                state.groups.forEach { group ->
+                paginatedGroups.forEach { (group, slice) ->
                     item(key = "header_${group.date}") {
                         DayGroupHeader(
                             title = group.headerLabel,
@@ -461,7 +537,7 @@ fun TransactionsScreen(
                         )
                     }
                     items(
-                        items = group.transactions,
+                        items = slice,
                         key = { tx -> "tx_${tx.id}" }
                     ) { tx ->
                         SwipeableTransactionCard(
@@ -472,6 +548,20 @@ fun TransactionsScreen(
                             onClick = { onTransactionClick(tx.id) },
                             onRequestDelete = { pendingDeleteTx = tx }
                         )
+                    }
+                }
+                if (shownCount < totalEntriesInGroups) {
+                    item(key = "load_more_tx") {
+                        OutlinedButton(
+                            onClick = { visibleTxCount += 25 },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp)
+                                .testTag("transactions_load_more_button")
+                        ) {
+                            Text("Load more (${shownCount} of ${totalEntriesInGroups})")
+                        }
                     }
                 }
             }
@@ -727,7 +817,7 @@ private fun RemovableFilterChip(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FilterTransactionsSheet(
     initialFilter: TransactionFilter,
@@ -761,9 +851,31 @@ private fun FilterTransactionsSheet(
 
     var pickingStartDate by remember { mutableStateOf(false) }
     var pickingEndDate by remember { mutableStateOf(false) }
+    var monthExpanded by remember { mutableStateOf(false) }
+    var yearExpanded by remember { mutableStateOf(false) }
+    var categoryExpanded by remember { mutableStateOf(false) }
+    var methodExpanded by remember { mutableStateOf(false) }
+    var bankExpanded by remember { mutableStateOf(false) }
 
     val currentYear = LocalDate.now().year
     val selectableYears = (currentYear downTo currentYear - 5).toList()
+    val filteredCategories = if (type != null) categories.filter { it.type == type } else categories
+    val methodLabels = remember(paymentMethods) {
+        if (paymentMethods.isNotEmpty()) paymentMethods.map { it.name } else listOf("UPI", "Cash")
+    }
+    val selectedCategoryName = filteredCategories.firstOrNull { it.id == categoryId }?.name ?: "All Categories"
+    val selectedBank = banks.firstOrNull { it.bankKey == bankKey }
+
+    val parsedMinP = minAmountText.takeIf { it.isNotBlank() }?.let { MoneyFormatter.parseRupeeInputToPaise(it) }
+    val parsedMaxP = maxAmountText.takeIf { it.isNotBlank() }?.let { MoneyFormatter.parseRupeeInputToPaise(it) }
+    val minInvalid = minAmountText.isNotBlank() && parsedMinP == null
+    val maxInvalid = maxAmountText.isNotBlank() && parsedMaxP == null
+    val amountRangeError = when {
+        minInvalid -> "Enter a valid minimum amount"
+        maxInvalid -> "Enter a valid maximum amount"
+        else -> ValidationUtils.validateAmountRange(parsedMinP, parsedMaxP)
+    }
+    val dateRangeError = ValidationUtils.validateDateRange(startDate, endDate)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -773,9 +885,9 @@ private fun FilterTransactionsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -798,220 +910,336 @@ private fun FilterTransactionsSheet(
                         maxAmountText = ""
                     }
                 ) {
-                    Text("Reset")
+                    Text("Clear All")
                 }
             }
 
-            // Type
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Type", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = type == null,
-                        onClick = { type = null },
-                        label = { Text("All") }
+            // Type compact segmented row
+            val typeOptions = listOf(null to "All", TransactionType.EXPENSE to "Expense", TransactionType.INCOME to "Income")
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                typeOptions.forEachIndexed { idx, (opt, label) ->
+                    SegmentedButton(
+                        selected = type == opt,
+                        onClick = {
+                            type = opt
+                            if (opt != null) {
+                                val chosen = categories.firstOrNull { it.id == categoryId }
+                                if (chosen != null && chosen.type != opt) categoryId = null
+                            }
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = typeOptions.size)
+                    ) {
+                        Text(label, maxLines = 1)
+                    }
+                }
+            }
+
+            // Compact Date Pickers row (From / To)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { pickingStartDate = true },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.CalendarMonth,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
                     )
-                    TransactionType.entries.forEach { t ->
-                        FilterChip(
-                            selected = type == t,
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = startDate?.let { DateUtils.formatLocalDate(it, dateFormat) } ?: "From date",
+                        maxLines = 1
+                    )
+                }
+                OutlinedButton(
+                    onClick = { pickingEndDate = true },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.CalendarMonth,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = endDate?.let { DateUtils.formatLocalDate(it, dateFormat) } ?: "To date",
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // Compact Month & Year dropdowns side-by-side
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ExposedDropdownMenuBox(
+                    expanded = monthExpanded,
+                    onExpandedChange = { monthExpanded = it },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    OutlinedTextField(
+                        value = selectedMonth?.let { DateUtils.formatShortMonth(it) } ?: "Any Month",
+                        onValueChange = {},
+                        readOnly = true,
+                        singleLine = true,
+                        label = { Text("Month") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = monthExpanded) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    ExposedDropdownMenu(
+                        expanded = monthExpanded,
+                        onDismissRequest = { monthExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Any Month") },
                             onClick = {
-                                type = if (type == t) null else t
-                                if (type != null) {
-                                    val chosen = categories.firstOrNull { it.id == categoryId }
-                                    if (chosen != null && chosen.type != type) categoryId = null
+                                selectedMonth = null
+                                monthExpanded = false
+                            }
+                        )
+                        (1..12).forEach { m ->
+                            DropdownMenuItem(
+                                text = { Text(DateUtils.formatShortMonth(m)) },
+                                onClick = {
+                                    selectedMonth = m
+                                    // Clear explicit calendar bounds so selecting a previous month works immediately
+                                    startDate = null
+                                    endDate = null
+                                    monthExpanded = false
                                 }
-                            },
-                            label = { Text(t.label) }
-                        )
+                            )
+                        }
                     }
                 }
-            }
 
-            // Date range
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Date Range", style = MaterialTheme.typography.labelLarge)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ExposedDropdownMenuBox(
+                    expanded = yearExpanded,
+                    onExpandedChange = { yearExpanded = it },
+                    modifier = Modifier.weight(1f)
                 ) {
-                    OutlinedButton(
-                        onClick = { pickingStartDate = true },
-                        modifier = Modifier.weight(1f),
+                    OutlinedTextField(
+                        value = selectedYear?.toString() ?: "Any Year",
+                        onValueChange = {},
+                        readOnly = true,
+                        singleLine = true,
+                        label = { Text("Year") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = yearExpanded) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable),
                         shape = RoundedCornerShape(12.dp)
+                    )
+                    ExposedDropdownMenu(
+                        expanded = yearExpanded,
+                        onDismissRequest = { yearExpanded = false }
                     ) {
-                        Icon(
-                            Icons.Rounded.CalendarMonth,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(startDate?.let { DateUtils.formatLocalDate(it, dateFormat) } ?: "From date")
-                    }
-                    OutlinedButton(
-                        onClick = { pickingEndDate = true },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.CalendarMonth,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(endDate?.let { DateUtils.formatLocalDate(it, dateFormat) } ?: "To date")
-                    }
-                }
-            }
-
-            // Month & Year
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Month", style = MaterialTheme.typography.labelLarge)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    (1..12).forEach { m ->
-                        FilterChip(
-                            selected = selectedMonth == m,
-                            onClick = { selectedMonth = if (selectedMonth == m) null else m },
-                            label = { Text(DateUtils.formatShortMonth(m)) }
-                        )
-                    }
-                }
-                Text("Year", style = MaterialTheme.typography.labelLarge)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    selectableYears.forEach { y ->
-                        FilterChip(
-                            selected = selectedYear == y,
-                            onClick = { selectedYear = if (selectedYear == y) null else y },
-                            label = { Text(y.toString()) }
-                        )
-                    }
-                }
-            }
-
-            // Category
-            val filteredCategories = if (type != null) categories.filter { it.type == type } else categories
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Category", style = MaterialTheme.typography.labelLarge)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    filteredCategories.forEach { cat ->
-                        FilterChip(
-                            selected = categoryId == cat.id,
-                            onClick = { categoryId = if (categoryId == cat.id) null else cat.id },
-                            label = { Text(cat.name) }
-                        )
-                    }
-                }
-            }
-
-            // Payment Method (dynamic from user payment methods)
-            val methodLabels = remember(paymentMethods) {
-                if (paymentMethods.isNotEmpty()) paymentMethods.map { it.name } else listOf("UPI", "Cash")
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Payment Method", style = MaterialTheme.typography.labelLarge)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    methodLabels.forEach { methodLabel ->
-                        val isSelected = paymentMethodName?.equals(methodLabel, ignoreCase = true) == true
-                        FilterChip(
-                            selected = isSelected,
+                        DropdownMenuItem(
+                            text = { Text("Any Year") },
                             onClick = {
-                                paymentMethod = null
-                                paymentMethodName = if (isSelected) null else methodLabel
-                            },
-                            label = { Text(methodLabel) }
+                                selectedYear = null
+                                yearExpanded = false
+                            }
                         )
-                    }
-                }
-            }
-
-            // Bank Filter
-            if (banks.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Bank", style = MaterialTheme.typography.labelLarge)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        banks.forEach { bank ->
-                            val isSelected = bankKey == bank.bankKey
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { bankKey = if (isSelected) null else bank.bankKey },
-                                leadingIcon = {
-                                    BankEmblemBadge(
-                                        bankKey = bank.bankKey,
-                                        shortCode = bank.shortCode,
-                                        primaryColorArgb = bank.primaryColorArgb,
-                                        secondaryColorArgb = bank.secondaryColorArgb,
-                                        iconKey = bank.iconKey,
-                                        size = 20.dp
-                                    )
-                                },
-                                label = { Text(bank.shortCode.ifBlank { bank.name }) }
+                        selectableYears.forEach { y ->
+                            DropdownMenuItem(
+                                text = { Text(y.toString()) },
+                                onClick = {
+                                    selectedYear = y
+                                    startDate = null
+                                    endDate = null
+                                    yearExpanded = false
+                                }
                             )
                         }
                     }
                 }
             }
 
-            // Min / Max Amount
-            val parsedMinP = minAmountText.takeIf { it.isNotBlank() }?.let { MoneyFormatter.parseRupeeInputToPaise(it) }
-            val parsedMaxP = maxAmountText.takeIf { it.isNotBlank() }?.let { MoneyFormatter.parseRupeeInputToPaise(it) }
-            val minInvalid = minAmountText.isNotBlank() && parsedMinP == null
-            val maxInvalid = maxAmountText.isNotBlank() && parsedMaxP == null
-            val amountRangeError = when {
-                minInvalid -> "Enter a valid minimum rupee amount"
-                maxInvalid -> "Enter a valid maximum rupee amount"
-                else -> ValidationUtils.validateAmountRange(parsedMinP, parsedMaxP)
+            // Category dropdown
+            ExposedDropdownMenuBox(
+                expanded = categoryExpanded,
+                onExpandedChange = { categoryExpanded = it },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedTextField(
+                    value = selectedCategoryName,
+                    onValueChange = {},
+                    readOnly = true,
+                    singleLine = true,
+                    label = { Text("Category") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .menuAnchor(MenuAnchorType.PrimaryNotEditable),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                ExposedDropdownMenu(
+                    expanded = categoryExpanded,
+                    onDismissRequest = { categoryExpanded = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("All Categories") },
+                        onClick = {
+                            categoryId = null
+                            categoryExpanded = false
+                        }
+                    )
+                    filteredCategories.forEach { cat ->
+                        DropdownMenuItem(
+                            text = { Text(cat.name) },
+                            onClick = {
+                                categoryId = cat.id
+                                categoryExpanded = false
+                            }
+                        )
+                    }
+                }
             }
-            val dateRangeError = ValidationUtils.validateDateRange(startDate, endDate)
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Amount Range (₹)", style = MaterialTheme.typography.labelLarge)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+            // Payment Method & Bank dropdowns side-by-side
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ExposedDropdownMenuBox(
+                    expanded = methodExpanded,
+                    onExpandedChange = { methodExpanded = it },
+                    modifier = Modifier.weight(1f)
                 ) {
                     OutlinedTextField(
-                        value = minAmountText,
-                        onValueChange = { minAmountText = it },
-                        label = { Text("Min ₹") },
+                        value = paymentMethodName ?: "All",
+                        onValueChange = {},
+                        readOnly = true,
                         singleLine = true,
-                        isError = minInvalid || amountRangeError != null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
+                        label = { Text("Method") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = methodExpanded) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable),
                         shape = RoundedCornerShape(12.dp)
                     )
-                    OutlinedTextField(
-                        value = maxAmountText,
-                        onValueChange = { maxAmountText = it },
-                        label = { Text("Max ₹") },
-                        singleLine = true,
-                        isError = maxInvalid || amountRangeError != null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    )
+                    ExposedDropdownMenu(
+                        expanded = methodExpanded,
+                        onDismissRequest = { methodExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("All Methods") },
+                            onClick = {
+                                paymentMethod = null
+                                paymentMethodName = null
+                                methodExpanded = false
+                            }
+                        )
+                        methodLabels.forEach { label ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    paymentMethod = null
+                                    paymentMethodName = label
+                                    methodExpanded = false
+                                }
+                            )
+                        }
+                    }
                 }
-                if (amountRangeError != null) {
-                    Text(amountRangeError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+
+                if (banks.isNotEmpty()) {
+                    ExposedDropdownMenuBox(
+                        expanded = bankExpanded,
+                        onExpandedChange = { bankExpanded = it },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        OutlinedTextField(
+                            value = selectedBank?.shortCode?.ifBlank { selectedBank.name } ?: "All",
+                            onValueChange = {},
+                            readOnly = true,
+                            singleLine = true,
+                            label = { Text("Bank") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = bankExpanded) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        ExposedDropdownMenu(
+                            expanded = bankExpanded,
+                            onDismissRequest = { bankExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("All Banks") },
+                                onClick = {
+                                    bankKey = null
+                                    bankExpanded = false
+                                }
+                            )
+                            banks.forEach { bank ->
+                                DropdownMenuItem(
+                                    text = { Text(bank.shortCode.ifBlank { bank.name }) },
+                                    leadingIcon = {
+                                        BankEmblemBadge(
+                                            bankKey = bank.bankKey,
+                                            shortCode = bank.shortCode,
+                                            primaryColorArgb = bank.primaryColorArgb,
+                                            secondaryColorArgb = bank.secondaryColorArgb,
+                                            iconKey = bank.iconKey,
+                                            size = 22.dp
+                                        )
+                                    },
+                                    onClick = {
+                                        bankKey = bank.bankKey
+                                        bankExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
-                if (dateRangeError != null) {
-                    Text(dateRangeError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
+            }
+
+            // Min / Max Amount side-by-side
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = minAmountText,
+                    onValueChange = { minAmountText = it },
+                    label = { Text("Min ₹") },
+                    singleLine = true,
+                    isError = minInvalid || amountRangeError != null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                OutlinedTextField(
+                    value = maxAmountText,
+                    onValueChange = { maxAmountText = it },
+                    label = { Text("Max ₹") },
+                    singleLine = true,
+                    isError = maxInvalid || amountRangeError != null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                )
+            }
+            if (amountRangeError != null) {
+                Text(amountRangeError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            if (dateRangeError != null) {
+                Text(dateRangeError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
 
             Button(
@@ -1035,7 +1263,7 @@ private fun FilterTransactionsSheet(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
+                    .height(48.dp)
                     .testTag("apply_filters_button"),
                 shape = RoundedCornerShape(14.dp)
             ) {
@@ -1054,12 +1282,22 @@ private fun FilterTransactionsSheet(
                 TextButton(onClick = {
                     pickerState.selectedDateMillis?.let { ms ->
                         startDate = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                        selectedMonth = null
+                        selectedYear = null
                     }
                     pickingStartDate = false
                 }) { Text("OK") }
             },
             dismissButton = {
-                TextButton(onClick = { pickingStartDate = false }) { Text("Cancel") }
+                Row {
+                    if (startDate != null) {
+                        TextButton(onClick = {
+                            startDate = null
+                            pickingStartDate = false
+                        }) { Text("Clear") }
+                    }
+                    TextButton(onClick = { pickingStartDate = false }) { Text("Cancel") }
+                }
             }
         ) {
             DatePicker(state = pickerState)
@@ -1076,12 +1314,22 @@ private fun FilterTransactionsSheet(
                 TextButton(onClick = {
                     pickerState.selectedDateMillis?.let { ms ->
                         endDate = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                        selectedMonth = null
+                        selectedYear = null
                     }
                     pickingEndDate = false
                 }) { Text("OK") }
             },
             dismissButton = {
-                TextButton(onClick = { pickingEndDate = false }) { Text("Cancel") }
+                Row {
+                    if (endDate != null) {
+                        TextButton(onClick = {
+                            endDate = null
+                            pickingEndDate = false
+                        }) { Text("Clear") }
+                    }
+                    TextButton(onClick = { pickingEndDate = false }) { Text("Cancel") }
+                }
             }
         ) {
             DatePicker(state = pickerState)

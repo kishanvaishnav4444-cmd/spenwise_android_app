@@ -99,6 +99,7 @@ import com.example.ui.screens.CustomModeBuilderScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LoanModeHomeScreen
 import com.example.ui.screens.ModeSwitcherSheet
+import com.example.ui.screens.MonthlyArchivesScreen
 import com.example.ui.screens.PaymentMethodsScreen
 import com.example.ui.screens.RentalPropertyHomeScreen
 import com.example.ui.screens.SavingsGoalsHomeScreen
@@ -131,6 +132,7 @@ object SpendWiseRoutes {
     const val PAYMENT_METHODS = "payment_methods"
     const val BANKS = "banks"
     const val TRASH = "trash"
+    const val MONTHLY_ARCHIVES = "monthly_archives"
     const val ABOUT = "about"
     const val STOCK_ADD = "stock_add"
     const val STOCK_EDIT = "stock_edit/{entryId}"
@@ -258,6 +260,7 @@ fun SpendWiseRootApp(
     val paymentMethods by viewModel.paymentMethods.collectAsStateWithLifecycle()
     val banks by viewModel.banks.collectAsStateWithLifecycle()
     val enabledBanks by viewModel.enabledBanks.collectAsStateWithLifecycle()
+    val monthlyArchives by viewModel.monthlyArchives.collectAsStateWithLifecycle()
     val dbStats by viewModel.dbStats.collectAsStateWithLifecycle()
 
     var previousRoute by remember { mutableStateOf<String?>(null) }
@@ -472,7 +475,6 @@ fun SpendWiseRootApp(
                                 SpecializedModeType.STOCK_MARKET -> StockPortfolioHomeScreen(
                                     state = stockState,
                                     onOpenModeSwitcher = { showModeSwitcher = true },
-                                    onToggleHideBalances = viewModel::setHideBalances,
                                     onAddStockClick = { navController.navigate(SpendWiseRoutes.STOCK_ADD) },
                                     onEditEntryClick = { id -> navController.navigate(SpendWiseRoutes.editStockEntry(id)) },
                                     onUpdateCurrentPrice = viewModel::updateStockCurrentPrice,
@@ -526,16 +528,21 @@ fun SpendWiseRootApp(
                                 SpecializedModeType.PERSONAL, SpecializedModeType.HYBRID -> HomeScreen(
                                     state = homeState,
                                     onOpenModeSwitcher = { showModeSwitcher = true },
-                                    onToggleHideBalances = viewModel::setHideBalances,
                                     onAddTransactionClick = { navController.navigate(SpendWiseRoutes.ADD_TRANSACTION) },
                                     onAddStockClick = { navController.navigate(SpendWiseRoutes.STOCK_ADD) },
                                     onTransactionClick = { id -> navController.navigate(SpendWiseRoutes.transactionDetail(id)) },
                                     onSeeAllTransactions = { navigateToMainTab(SpendWiseRoutes.TRANSACTIONS) },
+                                    onTypeDrilldown = { type, start, end ->
+                                        viewModel.applyTypeDrilldownFilter(type, start, end)
+                                        navigateToMainTab(SpendWiseRoutes.TRANSACTIONS)
+                                    },
                                     onOpenBudgets = { navigateToMainTab(SpendWiseRoutes.BUDGETS) },
                                     onCategoryDrilldown = { catId, start, end ->
                                         viewModel.applyCategoryDrilldownFilter(catId, start, end)
                                         navigateToMainTab(SpendWiseRoutes.TRANSACTIONS)
                                     },
+                                    onReferenceDateChange = viewModel::setActiveReferenceDate,
+                                    onResetReferenceDate = viewModel::resetActiveReferenceDate,
                                     bottomContentPadding = tabBottomContentPadding
                                 )
                             }
@@ -558,6 +565,7 @@ fun SpendWiseRootApp(
                                     onFilterChange = viewModel::updateFilter,
                                     onSortChange = viewModel::updateSortOption,
                                     onClearAllFilters = viewModel::clearAllFilters,
+                                    onSetDateScopeAllTime = viewModel::setTransactionDateScopeAllTime,
                                     onTransactionClick = { id -> navController.navigate(SpendWiseRoutes.transactionDetail(id)) },
                                     onSwipeDelete = viewModel::deleteTransactionWithUndo,
                                     onOpenTrash = { navController.navigate(SpendWiseRoutes.TRASH) },
@@ -588,6 +596,10 @@ fun SpendWiseRootApp(
                                     onResetPeriod = viewModel::resetAnalyticsToToday,
                                     onPaymentMethodDrilldown = { method, start, end ->
                                         viewModel.applyPaymentMethodDrilldownFilter(method, start, end)
+                                        navigateToMainTab(SpendWiseRoutes.TRANSACTIONS)
+                                    },
+                                    onCategoryDrilldown = { catId, start, end ->
+                                        viewModel.applyCategoryDrilldownFilter(catId, start, end)
                                         navigateToMainTab(SpendWiseRoutes.TRANSACTIONS)
                                     },
                                     onTransactionClick = { id -> navController.navigate(SpendWiseRoutes.transactionDetail(id)) },
@@ -627,6 +639,9 @@ fun SpendWiseRootApp(
                                 onThemePaletteChange = viewModel::setThemePalette,
                                 onTextColorThemeChange = viewModel::setTextColorTheme,
                                 onIconColorThemeChange = viewModel::setIconColorTheme,
+                                onFontStyleChange = viewModel::setFontStyle,
+                                onFontSizeChange = viewModel::setFontSize,
+                                onIconPackChange = viewModel::setIconPack,
                                 onDateFormatChange = viewModel::setDateFormat,
                                 onFirstDayChange = viewModel::setFirstDayOfWeek,
                                 onBiometricToggle = viewModel::setBiometricLockEnabled,
@@ -636,7 +651,6 @@ fun SpendWiseRootApp(
                                 onBlockInsufficientToggle = viewModel::setBlockInsufficientBalance,
                                 onDefaultPaymentMethodChange = viewModel::setDefaultPaymentMethod,
                                 onDefaultTransactionTypeChange = viewModel::setDefaultTransactionType,
-                                onHideBalancesToggle = viewModel::setHideBalances,
                                 onShowDecimalsToggle = viewModel::setShowDecimals,
                                 onConfirmBeforeDeleteToggle = viewModel::setConfirmBeforeDelete,
                                 onStockDefaultExchangeChange = viewModel::setStockDefaultExchange,
@@ -656,6 +670,11 @@ fun SpendWiseRootApp(
                                 onOpenPaymentMethods = { navController.navigate(SpendWiseRoutes.PAYMENT_METHODS) },
                                 onOpenBanks = { navController.navigate(SpendWiseRoutes.BANKS) },
                                 onOpenTrash = { navController.navigate(SpendWiseRoutes.TRASH) },
+                                onOpenMonthlyArchives = {
+                                    viewModel.refreshMonthlyArchives()
+                                    navController.navigate(SpendWiseRoutes.MONTHLY_ARCHIVES)
+                                },
+                                monthlyArchiveCount = monthlyArchives.count { it.hasArchiveFile },
                                 paymentMethods = paymentMethods,
                                 banks = banks,
                                 deletedTransactionCount = deletedTransactionCount,
@@ -906,6 +925,7 @@ fun SpendWiseRootApp(
                                 onBack = { navController.popBackStack() },
                                 onAddCatalogBank = viewModel::addCatalogBank,
                                 onAddCustomBank = viewModel::addCustomBank,
+                                onUpdateBank = viewModel::updateBank,
                                 onToggleBankEnabled = viewModel::setBankEnabled,
                                 onDeleteBank = viewModel::deleteBank
                             )
@@ -921,6 +941,26 @@ fun SpendWiseRootApp(
                                 onRestore = viewModel::restoreTransaction,
                                 onDeletePermanently = { entity -> viewModel.deleteTransactionPermanently(entity) },
                                 onEmptyTrash = viewModel::emptyTrash
+                            )
+                        }
+
+                        composable(SpendWiseRoutes.MONTHLY_ARCHIVES) {
+                            LaunchedEffect(activeMode.id) {
+                                viewModel.refreshMonthlyArchives()
+                            }
+                            MonthlyArchivesScreen(
+                                settings = settings,
+                                activeModeName = activeMode.name,
+                                archives = monthlyArchives,
+                                onBack = { navController.popBackStack() },
+                                onRetentionMonthsChange = viewModel::setDataRetentionMonths,
+                                onAutoArchiveToggle = viewModel::setAutoArchiveEnabled,
+                                onApplyRetentionNow = viewModel::applyDataRetentionNow,
+                                onArchiveMonth = viewModel::archiveMonth,
+                                onRestoreMonth = viewModel::restoreArchivedMonth,
+                                onDeleteArchiveFile = viewModel::deleteArchiveFile,
+                                onReadArchiveJson = viewModel::readArchiveJson,
+                                onShowMessage = { msg -> viewModel.showMessage(msg) }
                             )
                         }
 

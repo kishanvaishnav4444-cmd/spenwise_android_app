@@ -49,10 +49,14 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.export.MonthlyArchiveManager
 import com.example.data.local.SpendWiseDatabase
 import com.example.data.preferences.SettingsDataStore
 import com.example.data.repository.SpendWiseRepository
+import com.example.domain.model.FontSizeOption
+import com.example.domain.model.FontStyleOption
 import com.example.domain.model.IconColorTheme
+import com.example.domain.model.IconPackOption
 import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.ThemePalette
@@ -80,6 +84,7 @@ class MainActivity : FragmentActivity() {
         val repo = SpendWiseRepository(
             database = db,
             settingsDataStore = settingsStore,
+            archiveManager = MonthlyArchiveManager(applicationContext.filesDir),
             onLedgerDataChanged = { SpendWiseWidgetUpdater.requestUpdate(applicationContext) },
             onRemindersChanged = { DailyReminderScheduler.syncReminders(applicationContext, it) }
         )
@@ -146,10 +151,15 @@ class MainActivity : FragmentActivity() {
 
             val systemDark = isSystemInDarkTheme()
             val activeThemeMode = activeSettings?.themeMode ?: ThemeMode.SYSTEM
-            val isDarkTheme = when (activeThemeMode) {
-                ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
-                ThemeMode.SYSTEM -> systemDark
+            val activePalette = activeSettings?.themePalette ?: ThemePalette.EMERALD
+            val isDarkTheme = if (activePalette.isAmoled) {
+                true
+            } else {
+                when (activeThemeMode) {
+                    ThemeMode.LIGHT -> false
+                    ThemeMode.DARK -> true
+                    ThemeMode.SYSTEM -> systemDark
+                }
             }
             val useDarkSystemBarScrim = !splashFinished || activeSettings == null || isDarkTheme
 
@@ -171,9 +181,12 @@ class MainActivity : FragmentActivity() {
 
             SpendWiseTheme(
                 themeMode = activeThemeMode,
-                themePalette = activeSettings?.themePalette ?: ThemePalette.EMERALD,
+                themePalette = activePalette,
                 textColorTheme = activeSettings?.textColorTheme ?: TextColorTheme.DEFAULT,
-                iconColorTheme = activeSettings?.iconColorTheme ?: IconColorTheme.THEME_MATCHED
+                iconColorTheme = activeSettings?.iconColorTheme ?: IconColorTheme.THEME_MATCHED,
+                fontStyle = activeSettings?.fontStyle ?: FontStyleOption.DEFAULT,
+                fontSizeOption = activeSettings?.fontSize ?: FontSizeOption.NORMAL,
+                iconPack = activeSettings?.iconPack ?: IconPackOption.ROUNDED
             ) {
                 Box(
                     modifier = Modifier

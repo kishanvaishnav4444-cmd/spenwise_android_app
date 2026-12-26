@@ -173,9 +173,8 @@ fun SavingsGoalsHomeScreen(
     val semantic = SpendWiseThemeExtras.colors
     val primaryColor = MaterialTheme.colorScheme.primary
     val snap = state.goalsSnapshot
-    val hide = state.settings.hideBalances
     val trim = !state.settings.showDecimals
-    fun fmt(p: Long) = if (hide) "••••" else MoneyFormatter.formatInr(p, trimZeroPaise = trim)
+    fun fmt(p: Long) = MoneyFormatter.formatInr(p, trimZeroPaise = trim)
 
     var editingGoal by remember { mutableStateOf<ModeRecordEntity?>(null) }
     var showGoalSheet by remember { mutableStateOf(false) }
@@ -391,9 +390,8 @@ fun TripTravelHomeScreen(
 ) {
     val semantic = SpendWiseThemeExtras.colors
     val snap = state.travelSnapshot
-    val hide = state.settings.hideBalances
     val trim = !state.settings.showDecimals
-    fun fmt(p: Long) = if (hide) "••••" else MoneyFormatter.formatInr(p, trimZeroPaise = trim)
+    fun fmt(p: Long) = MoneyFormatter.formatInr(p, trimZeroPaise = trim)
 
     var showExpenseSheet by remember { mutableStateOf(false) }
     var detailPayload by remember { mutableStateOf<MetricDetailPayload?>(null) }
@@ -601,9 +599,8 @@ fun SplitBillHomeScreen(
 ) {
     val semantic = SpendWiseThemeExtras.colors
     val snap = state.splitSnapshot
-    val hide = state.settings.hideBalances
     val trim = !state.settings.showDecimals
-    fun fmt(p: Long, plus: Boolean = false) = if (hide) "••••" else MoneyFormatter.formatInr(p, showPlusSign = plus, trimZeroPaise = trim)
+    fun fmt(p: Long, plus: Boolean = false) = MoneyFormatter.formatInr(p, showPlusSign = plus, trimZeroPaise = trim)
 
     var showSplitSheet by remember { mutableStateOf(false) }
     var detailPayload by remember { mutableStateOf<MetricDetailPayload?>(null) }
@@ -810,9 +807,8 @@ fun RentalPropertyHomeScreen(
 ) {
     val semantic = SpendWiseThemeExtras.colors
     val snap = state.rentalSnapshot
-    val hide = state.settings.hideBalances
     val trim = !state.settings.showDecimals
-    fun fmt(p: Long, plus: Boolean = false) = if (hide) "••••" else MoneyFormatter.formatInr(p, showPlusSign = plus, trimZeroPaise = trim)
+    fun fmt(p: Long, plus: Boolean = false) = MoneyFormatter.formatInr(p, showPlusSign = plus, trimZeroPaise = trim)
 
     var showPropertySheet by remember { mutableStateOf(false) }
     var entryProperty by remember { mutableStateOf<RentalPropertySummary?>(null) }

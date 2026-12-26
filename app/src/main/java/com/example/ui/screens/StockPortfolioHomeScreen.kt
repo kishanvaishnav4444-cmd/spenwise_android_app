@@ -93,14 +93,11 @@ import com.example.ui.viewmodel.StockPortfolioUiState
 import java.util.Locale
 import kotlin.math.abs
 
-private const val STOCK_MASKED_INR = "₹ ••••••"
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StockPortfolioHomeScreen(
     state: StockPortfolioUiState,
     onOpenModeSwitcher: () -> Unit,
-    onToggleHideBalances: (Boolean) -> Unit,
     onAddStockClick: () -> Unit,
     onEditEntryClick: (Long) -> Unit,
     onUpdateCurrentPrice: (symbol: String, newPricePaise: Long) -> Unit,
@@ -109,7 +106,6 @@ fun StockPortfolioHomeScreen(
     modifier: Modifier = Modifier
 ) {
     val snapshot = state.allTimeSnapshot
-    val hideBalances = state.settings.hideBalances
     val trimDecimals = !state.settings.showDecimals
     val semantic = SpendWiseThemeExtras.colors
 
@@ -117,7 +113,7 @@ fun StockPortfolioHomeScreen(
     var editingCmpHolding by remember { mutableStateOf<StockHoldingSummary?>(null) }
     var detailPayload by remember { mutableStateOf<MetricDetailPayload?>(null) }
     fun fmtStock(p: Long, plus: Boolean = false) =
-        if (hideBalances) STOCK_MASKED_INR else MoneyFormatter.formatInr(p, showPlusSign = plus, trimZeroPaise = trimDecimals)
+        MoneyFormatter.formatInr(p, showPlusSign = plus, trimZeroPaise = trimDecimals)
 
     val layoutDirection = LocalLayoutDirection.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -164,25 +160,10 @@ fun StockPortfolioHomeScreen(
                         )
                     }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ModeSwitcherPillButton(
-                        activeMode = state.activeMode,
-                        onClick = onOpenModeSwitcher
-                    )
-                    IconButton(
-                        onClick = { onToggleHideBalances(!hideBalances) },
-                        modifier = Modifier.testTag("stock_toggle_privacy_button")
-                    ) {
-                        Icon(
-                            imageVector = if (hideBalances) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = if (hideBalances) "Show portfolio values" else "Hide portfolio values",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                ModeSwitcherPillButton(
+                    activeMode = state.activeMode,
+                    onClick = onOpenModeSwitcher
+                )
             }
         }
 
@@ -190,7 +171,6 @@ fun StockPortfolioHomeScreen(
         item(key = "stock_hero_card") {
             StockHeroPortfolioCard(
                 snapshot = snapshot,
-                hideBalances = hideBalances,
                 trimDecimals = trimDecimals,
                 onAddStockClick = onAddStockClick,
                 onHeroClick = {
@@ -329,7 +309,6 @@ fun StockPortfolioHomeScreen(
             items(items = snapshot.holdings, key = { "holding_${it.symbol}" }) { holding ->
                 StockHoldingCard(
                     holding = holding,
-                    hideBalances = hideBalances,
                     trimDecimals = trimDecimals,
                     onClick = { selectedHolding = holding },
                     onUpdateCmpClick = { editingCmpHolding = holding }
@@ -357,7 +336,6 @@ fun StockPortfolioHomeScreen(
                                 StockEntryRow(
                                     entry = entry,
                                     dateFormat = state.settings.dateFormat,
-                                    hideBalances = hideBalances,
                                     trimDecimals = trimDecimals,
                                     onClick = { onEditEntryClick(entry.id) }
                                 )
@@ -475,7 +453,6 @@ fun StockPortfolioHomeScreen(
                     StockEntryRow(
                         entry = entry,
                         dateFormat = state.settings.dateFormat,
-                        hideBalances = false,
                         trimDecimals = trimDecimals,
                         onClick = {
                             selectedHolding = null
@@ -546,7 +523,6 @@ fun StockPortfolioHomeScreen(
 @Composable
 private fun StockHeroPortfolioCard(
     snapshot: StockPortfolioSnapshot,
-    hideBalances: Boolean,
     trimDecimals: Boolean,
     onAddStockClick: () -> Unit,
     onHeroClick: () -> Unit,
@@ -609,7 +585,7 @@ private fun StockHeroPortfolioCard(
             Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = if (hideBalances) STOCK_MASKED_INR else MoneyFormatter.formatInr(snapshot.currentPortfolioValuePaise, trimZeroPaise = trimDecimals),
+                text = MoneyFormatter.formatInr(snapshot.currentPortfolioValuePaise, trimZeroPaise = trimDecimals),
                 style = SpendWiseTextStyles.AmountHero,
                 color = Color.White
             )
@@ -617,11 +593,7 @@ private fun StockHeroPortfolioCard(
             Spacer(modifier = Modifier.height(4.dp))
 
             Text(
-                text = if (hideBalances) {
-                    "Invested $STOCK_MASKED_INR · Net P&L $STOCK_MASKED_INR"
-                } else {
-                    "Total Invested: ${MoneyFormatter.formatInr(snapshot.totalInvestedAllTimePaise, trimZeroPaise = trimDecimals)} · Net P&L: $pnlSign${MoneyFormatter.formatInr(abs(snapshot.netPnlPaise), trimZeroPaise = trimDecimals)}"
-                },
+                text = "Total Invested: ${MoneyFormatter.formatInr(snapshot.totalInvestedAllTimePaise, trimZeroPaise = trimDecimals)} · Net P&L: $pnlSign${MoneyFormatter.formatInr(abs(snapshot.netPnlPaise), trimZeroPaise = trimDecimals)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White.copy(alpha = 0.86f)
             )
@@ -635,14 +607,14 @@ private fun StockHeroPortfolioCard(
             ) {
                 HeroPnlMetricTile(
                     label = "Total Profit",
-                    amountText = if (hideBalances) "••••" else "+${MoneyFormatter.formatInr(snapshot.totalProfitPaise, trimZeroPaise = trimDecimals)}",
+                    amountText = "+${MoneyFormatter.formatInr(snapshot.totalProfitPaise, trimZeroPaise = trimDecimals)}",
                     accent = Color(0xFF6EE7B7),
                     modifier = Modifier.weight(1f),
                     onClick = onProfitClick
                 )
                 HeroPnlMetricTile(
                     label = "Total Loss",
-                    amountText = if (hideBalances) "••••" else "-${MoneyFormatter.formatInr(snapshot.totalLossPaise, trimZeroPaise = trimDecimals)}",
+                    amountText = "-${MoneyFormatter.formatInr(snapshot.totalLossPaise, trimZeroPaise = trimDecimals)}",
                     accent = Color(0xFFFCA5A5),
                     modifier = Modifier.weight(1f),
                     onClick = onLossClick
@@ -656,12 +628,12 @@ private fun StockHeroPortfolioCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Dividends: ${if (hideBalances) "••••" else MoneyFormatter.formatInr(snapshot.totalDividendPaise, trimZeroPaise = trimDecimals)}",
+                        text = "Dividends: ${MoneyFormatter.formatInr(snapshot.totalDividendPaise, trimZeroPaise = trimDecimals)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.80f)
                     )
                     Text(
-                        text = "Charges: ${if (hideBalances) "••••" else MoneyFormatter.formatInr(snapshot.totalChargesPaise, trimZeroPaise = trimDecimals)}",
+                        text = "Charges: ${MoneyFormatter.formatInr(snapshot.totalChargesPaise, trimZeroPaise = trimDecimals)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.80f)
                     )
@@ -707,7 +679,6 @@ private fun HeroPnlMetricTile(
 @Composable
 private fun StockHoldingCard(
     holding: StockHoldingSummary,
-    hideBalances: Boolean,
     trimDecimals: Boolean,
     onClick: () -> Unit,
     onUpdateCmpClick: () -> Unit
@@ -773,7 +744,7 @@ private fun StockHoldingCard(
 
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = if (hideBalances) "••••" else "$sign${MoneyFormatter.formatInr(abs(holding.netPnlPaise), trimZeroPaise = trimDecimals)}",
+                        text = "$sign${MoneyFormatter.formatInr(abs(holding.netPnlPaise), trimZeroPaise = trimDecimals)}",
                         style = SpendWiseTextStyles.AmountCard,
                         color = pnlColor
                     )
@@ -802,7 +773,7 @@ private fun StockHoldingCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = if (hideBalances) "Inv •••• · Val ••••" else "Inv ${MoneyFormatter.formatCompactInr(holding.openInvestedPaise)} → Val ${MoneyFormatter.formatCompactInr(holding.currentValuePaise)}",
+                        text = "Inv ${MoneyFormatter.formatCompactInr(holding.openInvestedPaise)} → Val ${MoneyFormatter.formatCompactInr(holding.currentValuePaise)}",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface
@@ -851,7 +822,6 @@ fun StockTradesLedgerScreen(
     modifier: Modifier = Modifier
 ) {
     val trimDecimals = !state.settings.showDecimals
-    val hideBalances = state.settings.hideBalances
     val layoutDirection = LocalLayoutDirection.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val horizontalSafe = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).asPaddingValues()
@@ -970,7 +940,7 @@ fun StockTradesLedgerScreen(
                         )
                         if (group.dayInvestedPaise > 0L) {
                             Text(
-                                text = "Invested ${if (hideBalances) "••••" else MoneyFormatter.formatInr(group.dayInvestedPaise, trimZeroPaise = trimDecimals)}",
+                                text = "Invested ${MoneyFormatter.formatInr(group.dayInvestedPaise, trimZeroPaise = trimDecimals)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold
@@ -988,7 +958,6 @@ fun StockTradesLedgerScreen(
                                 StockEntryRow(
                                     entry = entry,
                                     dateFormat = state.settings.dateFormat,
-                                    hideBalances = hideBalances,
                                     trimDecimals = trimDecimals,
                                     onClick = { onEditEntryClick(entry.id) }
                                 )
@@ -1008,7 +977,6 @@ fun StockTradesLedgerScreen(
 fun StockEntryRow(
     entry: StockEntryEntity,
     dateFormat: DateFormatOption,
-    hideBalances: Boolean,
     trimDecimals: Boolean,
     onClick: () -> Unit
 ) {
@@ -1085,7 +1053,7 @@ fun StockEntryRow(
 
         Column(horizontalAlignment = Alignment.End) {
             Text(
-                text = if (hideBalances) "••••" else MoneyFormatter.formatInr(entry.investedAmountPaise, trimZeroPaise = trimDecimals),
+                text = MoneyFormatter.formatInr(entry.investedAmountPaise, trimZeroPaise = trimDecimals),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -1093,7 +1061,7 @@ fun StockEntryRow(
             if (entry.action == StockAction.SELL && entry.realizedPnlPaise != 0L) {
                 val sign = if (entry.realizedPnlPaise >= 0L) "+" else "-"
                 Text(
-                    text = if (hideBalances) "••••" else "P&L $sign${MoneyFormatter.formatInr(abs(entry.realizedPnlPaise), trimZeroPaise = trimDecimals)}",
+                    text = "P&L $sign${MoneyFormatter.formatInr(abs(entry.realizedPnlPaise), trimZeroPaise = trimDecimals)}",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = if (entry.realizedPnlPaise >= 0L) semantic.income else semantic.expense

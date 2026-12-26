@@ -38,6 +38,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -74,6 +75,7 @@ fun TrashScreen(
 ) {
     var pendingPermanentDelete by remember { mutableStateOf<TransactionEntity?>(null) }
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
+    var visibleCount by remember { mutableIntStateOf(20) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -129,6 +131,7 @@ fun TrashScreen(
                 )
             }
         } else {
+            val shownItems = remember(deletedTransactions, visibleCount) { deletedTransactions.take(visibleCount) }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -151,7 +154,7 @@ fun TrashScreen(
                     }
                 }
 
-                items(deletedTransactions, key = { it.id }) { tx ->
+                items(shownItems, key = { it.id }) { tx ->
                     val category = categoriesById[tx.categoryId]
                     val semantic = SpendWiseThemeExtras.colors
                     val isIncome = tx.type == TransactionType.INCOME
@@ -257,6 +260,19 @@ fun TrashScreen(
                                     Text("Delete Forever")
                                 }
                             }
+                        }
+                    }
+                }
+                if (visibleCount < deletedTransactions.size) {
+                    item(key = "trash_load_more") {
+                        OutlinedButton(
+                            onClick = { visibleCount += 20 },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("trash_load_more_button")
+                        ) {
+                            Text("Load more (${visibleCount.coerceAtMost(deletedTransactions.size)} of ${deletedTransactions.size})")
                         }
                     }
                 }

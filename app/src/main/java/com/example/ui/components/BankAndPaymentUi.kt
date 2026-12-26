@@ -8,6 +8,26 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Contactless
+import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Contactless
+import androidx.compose.material.icons.outlined.CreditCard
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Savings
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Contactless
@@ -18,6 +38,16 @@ import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.sharp.AccountBalance
+import androidx.compose.material.icons.sharp.AccountBalanceWallet
+import androidx.compose.material.icons.sharp.Contactless
+import androidx.compose.material.icons.sharp.CreditCard
+import androidx.compose.material.icons.sharp.Payments
+import androidx.compose.material.icons.sharp.QrCode2
+import androidx.compose.material.icons.sharp.ReceiptLong
+import androidx.compose.material.icons.sharp.Savings
+import androidx.compose.material.icons.sharp.Shield
+import androidx.compose.material.icons.sharp.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -38,26 +68,128 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.entity.UserBankEntity
+import com.example.domain.model.IconPackOption
 import com.example.domain.model.IndianBanksCatalog
+import com.example.ui.theme.LocalIconPack
 
-fun paymentMethodIconVector(iconKey: String): ImageVector = when (iconKey.lowercase()) {
-    "upi", "qr" -> Icons.Rounded.QrCode2
-    "cash", "payments" -> Icons.Rounded.Payments
-    "bank", "account_balance" -> Icons.Rounded.AccountBalance
-    "card", "credit_card" -> Icons.Rounded.CreditCard
-    "wallet" -> Icons.Rounded.AccountBalanceWallet
-    "cheque", "receipt" -> Icons.Rounded.ReceiptLong
-    "contactless", "nfc" -> Icons.Rounded.Contactless
-    else -> Icons.Rounded.Payments
+fun paymentMethodIconVector(
+    iconKey: String,
+    pack: IconPackOption = IconPackOption.ROUNDED
+): ImageVector = when (pack) {
+    IconPackOption.ROUNDED -> when (iconKey.lowercase()) {
+        "upi", "qr" -> Icons.Rounded.QrCode2
+        "cash", "payments" -> Icons.Rounded.Payments
+        "bank", "account_balance" -> Icons.Rounded.AccountBalance
+        "card", "credit_card" -> Icons.Rounded.CreditCard
+        "wallet" -> Icons.Rounded.AccountBalanceWallet
+        "cheque", "receipt" -> Icons.Rounded.ReceiptLong
+        "contactless", "nfc" -> Icons.Rounded.Contactless
+        else -> Icons.Rounded.Payments
+    }
+    IconPackOption.OUTLINED -> when (iconKey.lowercase()) {
+        "upi", "qr" -> Icons.Outlined.QrCode2
+        "cash", "payments" -> Icons.Outlined.Payments
+        "bank", "account_balance" -> Icons.Outlined.AccountBalance
+        "card", "credit_card" -> Icons.Outlined.CreditCard
+        "wallet" -> Icons.Outlined.AccountBalanceWallet
+        "cheque", "receipt" -> Icons.Outlined.ReceiptLong
+        "contactless", "nfc" -> Icons.Outlined.Contactless
+        else -> Icons.Outlined.Payments
+    }
+    IconPackOption.SHARP -> when (iconKey.lowercase()) {
+        "upi", "qr" -> Icons.Sharp.QrCode2
+        "cash", "payments" -> Icons.Sharp.Payments
+        "bank", "account_balance" -> Icons.Sharp.AccountBalance
+        "card", "credit_card" -> Icons.Sharp.CreditCard
+        "wallet" -> Icons.Sharp.AccountBalanceWallet
+        "cheque", "receipt" -> Icons.Sharp.ReceiptLong
+        "contactless", "nfc" -> Icons.Sharp.Contactless
+        else -> Icons.Sharp.Payments
+    }
+    IconPackOption.FILLED -> when (iconKey.lowercase()) {
+        "upi", "qr" -> Icons.Filled.QrCode2
+        "cash", "payments" -> Icons.Filled.Payments
+        "bank", "account_balance" -> Icons.Filled.AccountBalance
+        "card", "credit_card" -> Icons.Filled.CreditCard
+        "wallet" -> Icons.Filled.AccountBalanceWallet
+        "cheque", "receipt" -> Icons.Filled.ReceiptLong
+        "contactless", "nfc" -> Icons.Filled.Contactless
+        else -> Icons.Filled.Payments
+    }
+    IconPackOption.MINIMAL -> when (iconKey.lowercase()) {
+        "upi", "qr" -> Icons.Outlined.QrCode2
+        "cash", "payments" -> Icons.Outlined.Payments
+        "bank", "account_balance" -> Icons.Outlined.AccountBalance
+        "card", "credit_card" -> Icons.Outlined.CreditCard
+        "wallet" -> Icons.Outlined.AccountBalanceWallet
+        "cheque", "receipt" -> Icons.Outlined.ReceiptLong
+        "contactless", "nfc" -> Icons.Outlined.Contactless
+        else -> Icons.Outlined.Payments
+    }
+    IconPackOption.DUOTONE -> when (iconKey.lowercase()) {
+        "upi", "qr" -> Icons.Rounded.QrCode2
+        "cash", "payments" -> Icons.Rounded.Payments
+        "bank", "account_balance" -> Icons.Rounded.AccountBalance
+        "card", "credit_card" -> Icons.Rounded.CreditCard
+        "wallet" -> Icons.Rounded.AccountBalanceWallet
+        "cheque", "receipt" -> Icons.Rounded.ReceiptLong
+        "contactless", "nfc" -> Icons.Rounded.Contactless
+        else -> Icons.Rounded.Payments
+    }
 }
 
-fun bankIconVector(iconKey: String): ImageVector = when (iconKey.lowercase()) {
-    "account_balance" -> Icons.Rounded.AccountBalance
-    "savings" -> Icons.Rounded.Savings
-    "shield" -> Icons.Rounded.Shield
-    "payments" -> Icons.Rounded.Payments
-    "star" -> Icons.Rounded.Star
-    else -> Icons.Rounded.AccountBalance
+fun bankIconVector(
+    iconKey: String,
+    pack: IconPackOption = IconPackOption.ROUNDED
+): ImageVector = when (pack) {
+    IconPackOption.ROUNDED -> when (iconKey.lowercase()) {
+        "account_balance" -> Icons.Rounded.AccountBalance
+        "savings" -> Icons.Rounded.Savings
+        "shield" -> Icons.Rounded.Shield
+        "payments" -> Icons.Rounded.Payments
+        "star" -> Icons.Rounded.Star
+        else -> Icons.Rounded.AccountBalance
+    }
+    IconPackOption.OUTLINED -> when (iconKey.lowercase()) {
+        "account_balance" -> Icons.Outlined.AccountBalance
+        "savings" -> Icons.Outlined.Savings
+        "shield" -> Icons.Outlined.Shield
+        "payments" -> Icons.Outlined.Payments
+        "star" -> Icons.Outlined.Star
+        else -> Icons.Outlined.AccountBalance
+    }
+    IconPackOption.SHARP -> when (iconKey.lowercase()) {
+        "account_balance" -> Icons.Sharp.AccountBalance
+        "savings" -> Icons.Sharp.Savings
+        "shield" -> Icons.Sharp.Shield
+        "payments" -> Icons.Sharp.Payments
+        "star" -> Icons.Sharp.Star
+        else -> Icons.Sharp.AccountBalance
+    }
+    IconPackOption.FILLED -> when (iconKey.lowercase()) {
+        "account_balance" -> Icons.Filled.AccountBalance
+        "savings" -> Icons.Filled.Savings
+        "shield" -> Icons.Filled.Shield
+        "payments" -> Icons.Filled.Payments
+        "star" -> Icons.Filled.Star
+        else -> Icons.Filled.AccountBalance
+    }
+    IconPackOption.MINIMAL -> when (iconKey.lowercase()) {
+        "account_balance" -> Icons.Outlined.AccountBalance
+        "savings" -> Icons.Outlined.Savings
+        "shield" -> Icons.Outlined.Shield
+        "payments" -> Icons.Outlined.Payments
+        "star" -> Icons.Outlined.Star
+        else -> Icons.Outlined.AccountBalance
+    }
+    IconPackOption.DUOTONE -> when (iconKey.lowercase()) {
+        "account_balance" -> Icons.Rounded.AccountBalance
+        "savings" -> Icons.Rounded.Savings
+        "shield" -> Icons.Rounded.Shield
+        "payments" -> Icons.Rounded.Payments
+        "star" -> Icons.Rounded.Star
+        else -> Icons.Rounded.AccountBalance
+    }
 }
 
 @Composable
@@ -67,8 +199,9 @@ fun PaymentMethodIcon(
     contentDescription: String? = null,
     modifier: Modifier = Modifier.size(20.dp)
 ) {
+    val pack = LocalIconPack.current
     Icon(
-        imageVector = paymentMethodIconVector(iconKey),
+        imageVector = paymentMethodIconVector(iconKey, pack),
         contentDescription = contentDescription,
         tint = tint,
         modifier = modifier

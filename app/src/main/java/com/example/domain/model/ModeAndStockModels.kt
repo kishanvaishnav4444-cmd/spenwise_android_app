@@ -312,7 +312,9 @@ data class ModeSpecificSettings(
     val themePalette: ThemePalette = ThemePalette.EMERALD,
     val textColorTheme: TextColorTheme = TextColorTheme.DEFAULT,
     val iconColorTheme: IconColorTheme = IconColorTheme.THEME_MATCHED,
-    val hideBalances: Boolean = false,
+    val fontStyle: FontStyleOption = FontStyleOption.DEFAULT,
+    val fontSize: FontSizeOption = FontSizeOption.NORMAL,
+    val iconPack: IconPackOption = IconPackOption.ROUNDED,
     val showDecimals: Boolean = true,
     val confirmBeforeDelete: Boolean = true,
     // Ledger / Personal settings
@@ -357,7 +359,9 @@ data class ModeSpecificSettings(
         append("\"themePalette\":\"${themePalette.name}\",")
         append("\"textColorTheme\":\"${textColorTheme.name}\",")
         append("\"iconColorTheme\":\"${iconColorTheme.name}\",")
-        append("\"hideBalances\":$hideBalances,")
+        append("\"fontStyle\":\"${fontStyle.name}\",")
+        append("\"fontSize\":\"${fontSize.name}\",")
+        append("\"iconPack\":\"${iconPack.name}\",")
         append("\"showDecimals\":$showDecimals,")
         append("\"confirmBeforeDelete\":$confirmBeforeDelete,")
         append("\"lowBalanceThresholdPaise\":$lowBalanceThresholdPaise,")
@@ -392,7 +396,9 @@ data class ModeSpecificSettings(
         themePalette = themePalette,
         textColorTheme = textColorTheme,
         iconColorTheme = iconColorTheme,
-        hideBalances = hideBalances,
+        fontStyle = fontStyle,
+        fontSize = fontSize,
+        iconPack = iconPack,
         showDecimals = showDecimals,
         confirmBeforeDelete = confirmBeforeDelete,
         lowBalanceThresholdPaise = lowBalanceThresholdPaise,
@@ -411,7 +417,9 @@ data class ModeSpecificSettings(
             themePalette = settings.themePalette,
             textColorTheme = settings.textColorTheme,
             iconColorTheme = settings.iconColorTheme,
-            hideBalances = settings.hideBalances,
+            fontStyle = settings.fontStyle,
+            fontSize = settings.fontSize,
+            iconPack = settings.iconPack,
             showDecimals = settings.showDecimals,
             confirmBeforeDelete = settings.confirmBeforeDelete,
             lowBalanceThresholdPaise = settings.lowBalanceThresholdPaise,
@@ -491,7 +499,12 @@ data class ModeSpecificSettings(
                         .getOrDefault(fallback.textColorTheme),
                     iconColorTheme = runCatching { IconColorTheme.valueOf(str("iconColorTheme", fallback.iconColorTheme.name)) }
                         .getOrDefault(fallback.iconColorTheme),
-                    hideBalances = bool("hideBalances", fallback.hideBalances),
+                    fontStyle = runCatching { FontStyleOption.valueOf(str("fontStyle", fallback.fontStyle.name)) }
+                        .getOrDefault(fallback.fontStyle),
+                    fontSize = runCatching { FontSizeOption.valueOf(str("fontSize", fallback.fontSize.name)) }
+                        .getOrDefault(fallback.fontSize),
+                    iconPack = runCatching { IconPackOption.valueOf(str("iconPack", fallback.iconPack.name)) }
+                        .getOrDefault(fallback.iconPack),
                     showDecimals = bool("showDecimals", fallback.showDecimals),
                     confirmBeforeDelete = bool("confirmBeforeDelete", fallback.confirmBeforeDelete),
                     lowBalanceThresholdPaise = lng("lowBalanceThresholdPaise", fallback.lowBalanceThresholdPaise)

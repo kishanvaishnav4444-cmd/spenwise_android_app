@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
@@ -43,6 +44,7 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,8 +64,11 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,6 +95,7 @@ import com.example.domain.util.MoneyFormatter
 import com.example.domain.util.ValidationUtils
 import com.example.ui.components.BankEmblemBadge
 import com.example.ui.components.PaymentMethodIcon
+import com.example.ui.theme.LocalIconPack
 import com.example.ui.theme.SpendWiseTextStyles
 import com.example.ui.theme.SpendWiseThemeExtras
 import java.time.Instant
@@ -120,35 +126,8 @@ fun AddEditTransactionScreen(
 ) {
     val isEditing = existingTransaction != null
     val semantic = SpendWiseThemeExtras.colors
+    val iconPack = LocalIconPack.current
 
-    var type by remember(existingTransaction?.id, initialTypeOverride) {
-        mutableStateOf(
-            existingTransaction?.type ?: initialTypeOverride ?: settings.defaultTransactionType
-        )
-    }
-    var amountInput by remember(existingTransaction?.id) {
-        mutableStateOf(existingTransaction?.let { MoneyFormatter.paiseToEditableString(it.amountPaise) } ?: "")
-    }
-    var selectedCategoryId by remember(existingTransaction?.id) {
-        mutableStateOf(existingTransaction?.categoryId)
-    }
-    var title by remember(existingTransaction?.id) {
-        mutableStateOf(existingTransaction?.title ?: "")
-    }
-    var description by remember(existingTransaction?.id) {
-        mutableStateOf(existingTransaction?.description ?: "")
-    }
-    var selectedDate by remember(existingTransaction?.id) {
-        mutableStateOf(
-            existingTransaction?.let { DateUtils.toLocalDate(it.timestampMillis) } ?: LocalDate.now()
-        )
-    }
-    var selectedTime by remember(existingTransaction?.id) {
-        mutableStateOf(
-            existingTransaction?.let { DateUtils.toLocalDateTime(it.timestampMillis).toLocalTime() }
-                ?: LocalTime.now().withSecond(0).withNano(0)
-        )
-    }
     val effectivePaymentMethods = remember(paymentMethods) {
         if (paymentMethods.isNotEmpty()) {
             paymentMethods
@@ -160,7 +139,57 @@ fun AddEditTransactionScreen(
         }
     }
 
-    var selectedMethodName by remember(existingTransaction?.id, effectivePaymentMethods) {
+    // Use rememberSaveable so navigating to Add Bank / Payment Method / Category / Budgets
+    // and returning NEVER wipes out the user's entered form values.
+    val localDateSaver = remember {
+        Saver<LocalDate, String>(
+            save = { it.toString() },
+            restore = { runCatching { LocalDate.parse(it) }.getOrDefault(LocalDate.now()) }
+        )
+    }
+    val localTimeSaver = remember {
+        Saver<LocalTime, String>(
+            save = { it.toString() },
+            restore = { runCatching { LocalTime.parse(it) }.getOrDefault(LocalTime.now().withSecond(0).withNano(0)) }
+        )
+    }
+    val nullableLongSaver = remember {
+        Saver<Long?, Long>(
+            save = { it ?: -1L },
+            restore = { it.takeIf { v -> v > 0L } }
+        )
+    }
+
+    var initializedForTxId by rememberSaveable { mutableLongStateOf(-999L) }
+    var type by rememberSaveable {
+        mutableStateOf(
+            existingTransaction?.type ?: initialTypeOverride ?: settings.defaultTransactionType
+        )
+    }
+    var amountInput by rememberSaveable {
+        mutableStateOf(existingTransaction?.let { MoneyFormatter.paiseToEditableString(it.amountPaise) } ?: "")
+    }
+    var selectedCategoryId by rememberSaveable(stateSaver = nullableLongSaver) {
+        mutableStateOf(existingTransaction?.categoryId)
+    }
+    var title by rememberSaveable {
+        mutableStateOf(existingTransaction?.title ?: "")
+    }
+    var description by rememberSaveable {
+        mutableStateOf(existingTransaction?.description ?: "")
+    }
+    var selectedDate by rememberSaveable(stateSaver = localDateSaver) {
+        mutableStateOf(
+            existingTransaction?.let { DateUtils.toLocalDate(it.timestampMillis) } ?: LocalDate.now()
+        )
+    }
+    var selectedTime by rememberSaveable(stateSaver = localTimeSaver) {
+        mutableStateOf(
+            existingTransaction?.let { DateUtils.toLocalDateTime(it.timestampMillis).toLocalTime() }
+                ?: LocalTime.now().withSecond(0).withNano(0)
+        )
+    }
+    var selectedMethodName by rememberSaveable {
         mutableStateOf(
             existingTransaction?.displayPaymentMethodLabel
                 ?: effectivePaymentMethods.firstOrNull {
@@ -170,11 +199,31 @@ fun AddEditTransactionScreen(
                 ?: "UPI"
         )
     }
-    var selectedBankKey by remember(existingTransaction?.id) {
+    var selectedBankKey by rememberSaveable {
         mutableStateOf(existingTransaction?.bankKey ?: "")
     }
-    var selectedBankName by remember(existingTransaction?.id) {
+    var selectedBankName by rememberSaveable {
         mutableStateOf(existingTransaction?.bankName ?: "")
+    }
+
+    // Only hydrate fields when switching to a genuinely different existingTransaction id
+    LaunchedEffect(existingTransaction?.id) {
+        val targetId = existingTransaction?.id ?: -1L
+        if (existingTransaction != null && initializedForTxId != targetId) {
+            initializedForTxId = targetId
+            type = existingTransaction.type
+            amountInput = MoneyFormatter.paiseToEditableString(existingTransaction.amountPaise)
+            selectedCategoryId = existingTransaction.categoryId
+            title = existingTransaction.title
+            description = existingTransaction.description
+            selectedDate = DateUtils.toLocalDate(existingTransaction.timestampMillis)
+            selectedTime = DateUtils.toLocalDateTime(existingTransaction.timestampMillis).toLocalTime()
+            selectedMethodName = existingTransaction.displayPaymentMethodLabel
+            selectedBankKey = existingTransaction.bankKey
+            selectedBankName = existingTransaction.bankName
+        } else if (existingTransaction == null && initializedForTxId == -999L) {
+            initializedForTxId = -1L
+        }
     }
 
     val activeMethod = remember(effectivePaymentMethods, selectedMethodName) {
@@ -188,6 +237,11 @@ fun AddEditTransactionScreen(
             val defaultBank = enabledBanks.firstOrNull { it.bankKey == "icici" } ?: enabledBanks.first()
             selectedBankKey = defaultBank.bankKey
             selectedBankName = defaultBank.name
+        } else if (showBankSelector && selectedBankKey.isNotBlank()) {
+            val match = enabledBanks.firstOrNull { it.bankKey == selectedBankKey }
+            if (match != null && selectedBankName != match.name) {
+                selectedBankName = match.name
+            }
         }
     }
 
@@ -605,10 +659,10 @@ fun AddEditTransactionScreen(
                         val catColor = Color(cat.colorArgb.toInt())
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = if (selected) catColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(
-                                width = if (selected) 1.5.dp else 1.dp,
-                                color = if (selected) catColor else MaterialTheme.colorScheme.outlineVariant
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                             ),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
@@ -624,16 +678,25 @@ fun AddEditTransactionScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = CategoryIcons.iconFor(cat.iconKey),
+                                    imageVector = CategoryIcons.iconFor(cat.iconKey, iconPack),
                                     contentDescription = null,
-                                    tint = catColor,
+                                    tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else catColor,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
                                     text = cat.name,
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) catColor else MaterialTheme.colorScheme.onSurface
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                                 )
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -800,14 +863,31 @@ fun AddEditTransactionScreen(
                                     selectedBankName = defaultBank.name
                                 }
                             },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSelected,
+                                borderColor = MaterialTheme.colorScheme.outlineVariant,
+                                selectedBorderColor = MaterialTheme.colorScheme.primary,
+                                selectedBorderWidth = 1.8.dp
+                            ),
                             leadingIcon = {
                                 PaymentMethodIcon(
                                     iconKey = method.iconKey,
-                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
                                 )
                             },
-                            label = { Text(method.name) },
+                            label = {
+                                Text(
+                                    text = method.name,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
                             modifier = Modifier.testTag("tx_payment_${method.name.lowercase().replace(" ", "_")}")
                         )
                     }
@@ -856,13 +936,12 @@ fun AddEditTransactionScreen(
                         ) {
                             enabledBanks.forEach { bank ->
                                 val isBankSelected = selectedBankKey == bank.bankKey
-                                val bankAccent = Color(bank.primaryColorArgb.toInt())
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
-                                    color = if (isBankSelected) bankAccent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+                                    color = if (isBankSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                                     border = BorderStroke(
-                                        width = if (isBankSelected) 1.6.dp else 1.dp,
-                                        color = if (isBankSelected) bankAccent else MaterialTheme.colorScheme.outlineVariant
+                                        width = if (isBankSelected) 2.dp else 1.dp,
+                                        color = if (isBankSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                                     ),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(14.dp))
@@ -888,9 +967,17 @@ fun AddEditTransactionScreen(
                                         Text(
                                             text = bank.shortCode.ifBlank { bank.name },
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = if (isBankSelected) bankAccent else MaterialTheme.colorScheme.onSurface,
+                                            color = if (isBankSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                             fontWeight = if (isBankSelected) FontWeight.Bold else FontWeight.Medium
                                         )
+                                        if (isBankSelected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "Selected bank",
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }

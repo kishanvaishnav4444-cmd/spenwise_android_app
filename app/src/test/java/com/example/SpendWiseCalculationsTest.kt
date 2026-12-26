@@ -544,8 +544,10 @@ class SpendWiseCalculationsTest {
     fun `mode specific settings round trip json and override app settings cleanly`() {
         val custom = ModeSpecificSettings(
             themeMode = ThemeMode.DARK,
-            themePalette = ThemePalette.MIDNIGHT_INDIGO,
-            hideBalances = true,
+            themePalette = ThemePalette.AMOLED_BLACK,
+            fontStyle = com.example.domain.model.FontStyleOption.OUTFIT,
+            fontSize = com.example.domain.model.FontSizeOption.LARGE,
+            iconPack = com.example.domain.model.IconPackOption.OUTLINED,
             showDecimals = false,
             lowBalanceThresholdPaise = 250_000L,
             budgetWarningPercent = 85,
@@ -561,8 +563,10 @@ class SpendWiseCalculationsTest {
 
         val merged = restored.applyToAppSettings(AppSettings())
         assertEquals(ThemeMode.DARK, merged.themeMode)
-        assertEquals(ThemePalette.MIDNIGHT_INDIGO, merged.themePalette)
-        assertTrue(merged.hideBalances)
+        assertEquals(ThemePalette.AMOLED_BLACK, merged.themePalette)
+        assertEquals(com.example.domain.model.FontStyleOption.OUTFIT, merged.fontStyle)
+        assertEquals(com.example.domain.model.FontSizeOption.LARGE, merged.fontSize)
+        assertEquals(com.example.domain.model.IconPackOption.OUTLINED, merged.iconPack)
         assertFalse(merged.showDecimals)
         assertEquals(250_000L, merged.lowBalanceThresholdPaise)
         assertEquals(85, merged.budgetWarningPercent)

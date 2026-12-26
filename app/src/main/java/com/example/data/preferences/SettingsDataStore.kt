@@ -13,7 +13,10 @@ import com.example.domain.model.AppModeIds
 import com.example.domain.model.AppSettings
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
+import com.example.domain.model.FontSizeOption
+import com.example.domain.model.FontStyleOption
 import com.example.domain.model.IconColorTheme
+import com.example.domain.model.IconPackOption
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.TextColorTheme
 import com.example.domain.model.ThemeMode
@@ -34,6 +37,9 @@ class SettingsDataStore(private val context: Context) {
         val THEME_PALETTE = stringPreferencesKey("theme_palette")
         val TEXT_COLOR_THEME = stringPreferencesKey("text_color_theme")
         val ICON_COLOR_THEME = stringPreferencesKey("icon_color_theme")
+        val FONT_STYLE = stringPreferencesKey("font_style")
+        val FONT_SIZE = stringPreferencesKey("font_size")
+        val ICON_PACK = stringPreferencesKey("icon_pack")
         val DATE_FORMAT = stringPreferencesKey("date_format")
         val FIRST_DAY_OF_WEEK = stringPreferencesKey("first_day_of_week")
         val BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock_enabled")
@@ -44,9 +50,10 @@ class SettingsDataStore(private val context: Context) {
         val BLOCK_INSUFFICIENT_BALANCE = booleanPreferencesKey("block_insufficient_balance")
         val DEFAULT_PAYMENT_METHOD = stringPreferencesKey("default_payment_method")
         val DEFAULT_TRANSACTION_TYPE = stringPreferencesKey("default_transaction_type")
-        val HIDE_BALANCES = booleanPreferencesKey("hide_balances")
         val SHOW_DECIMALS = booleanPreferencesKey("show_decimals")
         val CONFIRM_BEFORE_DELETE = booleanPreferencesKey("confirm_before_delete")
+        val DATA_RETENTION_MONTHS = intPreferencesKey("data_retention_months")
+        val AUTO_ARCHIVE_ENABLED = booleanPreferencesKey("auto_archive_enabled")
         val DAILY_REMINDER_ENABLED = booleanPreferencesKey("daily_reminder_enabled")
         val DAILY_REMINDER_COUNT = intPreferencesKey("daily_reminder_count")
         val DAILY_REMINDER_TIMES = stringPreferencesKey("daily_reminder_times")
@@ -85,6 +92,15 @@ class SettingsDataStore(private val context: Context) {
             iconColorTheme = prefs[Keys.ICON_COLOR_THEME]
                 ?.let { runCatching { IconColorTheme.valueOf(it) }.getOrNull() }
                 ?: IconColorTheme.THEME_MATCHED,
+            fontStyle = prefs[Keys.FONT_STYLE]
+                ?.let { runCatching { FontStyleOption.valueOf(it) }.getOrNull() }
+                ?: FontStyleOption.DEFAULT,
+            fontSize = prefs[Keys.FONT_SIZE]
+                ?.let { runCatching { FontSizeOption.valueOf(it) }.getOrNull() }
+                ?: FontSizeOption.NORMAL,
+            iconPack = prefs[Keys.ICON_PACK]
+                ?.let { runCatching { IconPackOption.valueOf(it) }.getOrNull() }
+                ?: IconPackOption.ROUNDED,
             dateFormat = prefs[Keys.DATE_FORMAT]
                 ?.let { runCatching { DateFormatOption.valueOf(it) }.getOrNull() }
                 ?: DateFormatOption.DD_MM_YYYY,
@@ -105,9 +121,10 @@ class SettingsDataStore(private val context: Context) {
             defaultTransactionType = prefs[Keys.DEFAULT_TRANSACTION_TYPE]
                 ?.let { runCatching { TransactionType.valueOf(it) }.getOrNull() }
                 ?: TransactionType.EXPENSE,
-            hideBalances = prefs[Keys.HIDE_BALANCES] ?: false,
             showDecimals = prefs[Keys.SHOW_DECIMALS] ?: true,
             confirmBeforeDelete = prefs[Keys.CONFIRM_BEFORE_DELETE] ?: true,
+            dataRetentionMonths = (prefs[Keys.DATA_RETENTION_MONTHS] ?: 0).coerceIn(0, 120),
+            autoArchiveEnabled = prefs[Keys.AUTO_ARCHIVE_ENABLED] ?: true,
             dailyReminderEnabled = prefs[Keys.DAILY_REMINDER_ENABLED] ?: false,
             dailyReminderCount = reminderCount,
             dailyReminderTimes = parsedTimes
@@ -130,6 +147,18 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setIconColorTheme(theme: IconColorTheme) {
         context.spendWiseDataStore.edit { it[Keys.ICON_COLOR_THEME] = theme.name }
+    }
+
+    suspend fun setFontStyle(style: FontStyleOption) {
+        context.spendWiseDataStore.edit { it[Keys.FONT_STYLE] = style.name }
+    }
+
+    suspend fun setFontSize(size: FontSizeOption) {
+        context.spendWiseDataStore.edit { it[Keys.FONT_SIZE] = size.name }
+    }
+
+    suspend fun setIconPack(pack: IconPackOption) {
+        context.spendWiseDataStore.edit { it[Keys.ICON_PACK] = pack.name }
     }
 
     suspend fun setDateFormat(format: DateFormatOption) {
@@ -172,16 +201,20 @@ class SettingsDataStore(private val context: Context) {
         context.spendWiseDataStore.edit { it[Keys.DEFAULT_TRANSACTION_TYPE] = type.name }
     }
 
-    suspend fun setHideBalances(hidden: Boolean) {
-        context.spendWiseDataStore.edit { it[Keys.HIDE_BALANCES] = hidden }
-    }
-
     suspend fun setShowDecimals(show: Boolean) {
         context.spendWiseDataStore.edit { it[Keys.SHOW_DECIMALS] = show }
     }
 
     suspend fun setConfirmBeforeDelete(enabled: Boolean) {
         context.spendWiseDataStore.edit { it[Keys.CONFIRM_BEFORE_DELETE] = enabled }
+    }
+
+    suspend fun setDataRetentionMonths(months: Int) {
+        context.spendWiseDataStore.edit { it[Keys.DATA_RETENTION_MONTHS] = months.coerceIn(0, 120) }
+    }
+
+    suspend fun setAutoArchiveEnabled(enabled: Boolean) {
+        context.spendWiseDataStore.edit { it[Keys.AUTO_ARCHIVE_ENABLED] = enabled }
     }
 
     suspend fun setDailyReminderConfig(enabled: Boolean, count: Int, times: List<String>) {
@@ -200,6 +233,9 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.THEME_PALETTE] = settings.themePalette.name
             prefs[Keys.TEXT_COLOR_THEME] = settings.textColorTheme.name
             prefs[Keys.ICON_COLOR_THEME] = settings.iconColorTheme.name
+            prefs[Keys.FONT_STYLE] = settings.fontStyle.name
+            prefs[Keys.FONT_SIZE] = settings.fontSize.name
+            prefs[Keys.ICON_PACK] = settings.iconPack.name
             prefs[Keys.DATE_FORMAT] = settings.dateFormat.name
             prefs[Keys.FIRST_DAY_OF_WEEK] = settings.firstDayOfWeek.name
             prefs[Keys.LOW_BALANCE_THRESHOLD_PAISE] = settings.lowBalanceThresholdPaise
@@ -208,9 +244,10 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.BLOCK_INSUFFICIENT_BALANCE] = settings.blockInsufficientBalance
             prefs[Keys.DEFAULT_PAYMENT_METHOD] = settings.defaultPaymentMethod.name
             prefs[Keys.DEFAULT_TRANSACTION_TYPE] = settings.defaultTransactionType.name
-            prefs[Keys.HIDE_BALANCES] = settings.hideBalances
             prefs[Keys.SHOW_DECIMALS] = settings.showDecimals
             prefs[Keys.CONFIRM_BEFORE_DELETE] = settings.confirmBeforeDelete
+            prefs[Keys.DATA_RETENTION_MONTHS] = settings.dataRetentionMonths.coerceIn(0, 120)
+            prefs[Keys.AUTO_ARCHIVE_ENABLED] = settings.autoArchiveEnabled
             prefs[Keys.DAILY_REMINDER_ENABLED] = settings.dailyReminderEnabled
             prefs[Keys.DAILY_REMINDER_COUNT] = settings.dailyReminderCount.coerceIn(1, 4)
             prefs[Keys.DAILY_REMINDER_TIMES] = settings.dailyReminderTimes.joinToString(",")

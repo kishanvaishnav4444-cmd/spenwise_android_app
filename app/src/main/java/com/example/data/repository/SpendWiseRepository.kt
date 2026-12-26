@@ -3,6 +3,8 @@ package com.example.data.repository
 import androidx.room.withTransaction
 import com.example.data.export.BackupManager
 import com.example.data.export.CsvExporter
+import com.example.data.export.MonthlyArchiveManager
+import com.example.data.export.MonthlyArchiveSummary
 import com.example.data.export.PdfBillData
 import com.example.data.export.PdfBillExporter
 import com.example.data.export.ValidatedBackupData
@@ -27,7 +29,10 @@ import com.example.domain.model.AppSettings
 import com.example.domain.model.BalanceHealth
 import com.example.domain.model.DateFormatOption
 import com.example.domain.model.FirstDayOfWeekOption
+import com.example.domain.model.FontSizeOption
+import com.example.domain.model.FontStyleOption
 import com.example.domain.model.IconColorTheme
+import com.example.domain.model.IconPackOption
 import com.example.domain.model.IndianBankTemplate
 import com.example.domain.model.IndianBanksCatalog
 import com.example.domain.model.ModeSpecificSettings
@@ -50,6 +55,7 @@ import java.time.ZoneId
 class SpendWiseRepository(
     private val database: SpendWiseDatabase,
     private val settingsDataStore: SettingsDataStore,
+    private val archiveManager: MonthlyArchiveManager? = null,
     private val onLedgerDataChanged: () -> Unit = {},
     private val onRemindersChanged: (AppSettings) -> Unit = {}
 ) {
@@ -595,6 +601,10 @@ class SpendWiseRepository(
         return id > 0L
     }
 
+    suspend fun updateBank(bank: UserBankEntity) {
+        userBankDao.update(bank)
+    }
+
     suspend fun setBankEnabled(bankId: Long, enabled: Boolean) {
         userBankDao.setEnabled(bankId, enabled)
     }
@@ -700,6 +710,9 @@ class SpendWiseRepository(
     suspend fun setThemePalette(palette: ThemePalette) = updateActiveModeSettings { it.copy(themePalette = palette) }
     suspend fun setTextColorTheme(theme: TextColorTheme) = updateActiveModeSettings { it.copy(textColorTheme = theme) }
     suspend fun setIconColorTheme(theme: IconColorTheme) = updateActiveModeSettings { it.copy(iconColorTheme = theme) }
+    suspend fun setFontStyle(style: FontStyleOption) = updateActiveModeSettings { it.copy(fontStyle = style) }
+    suspend fun setFontSize(size: FontSizeOption) = updateActiveModeSettings { it.copy(fontSize = size) }
+    suspend fun setIconPack(pack: IconPackOption) = updateActiveModeSettings { it.copy(iconPack = pack) }
     suspend fun setLowBalanceThresholdPaise(paise: Long) = updateActiveModeSettings {
         it.copy(lowBalanceThresholdPaise = paise.coerceAtLeast(0L))
     }
@@ -718,11 +731,12 @@ class SpendWiseRepository(
     suspend fun setDefaultTransactionType(type: TransactionType) = updateActiveModeSettings {
         it.copy(defaultTransactionType = type)
     }
-    suspend fun setHideBalances(hidden: Boolean) = updateActiveModeSettings { it.copy(hideBalances = hidden) }
     suspend fun setShowDecimals(show: Boolean) = updateActiveModeSettings { it.copy(showDecimals = show) }
     suspend fun setConfirmBeforeDelete(enabled: Boolean) = updateActiveModeSettings {
         it.copy(confirmBeforeDelete = enabled)
     }
+    suspend fun setDataRetentionMonths(months: Int) = settingsDataStore.setDataRetentionMonths(months)
+    suspend fun setAutoArchiveEnabled(enabled: Boolean) = settingsDataStore.setAutoArchiveEnabled(enabled)
 
     // Stock Market / Investment per-mode settings
     suspend fun setStockDefaultExchange(exchange: StockExchange) = updateActiveModeSettings {
@@ -811,7 +825,78 @@ class SpendWiseRepository(
         onRemindersChanged(settingsDataStore.getSnapshot())
     }
 
-    suspend fun resetSettingsToDefaults() {
+    suspend fun restoreMissingDefaults(): Int {
+        var restoredCount = 0
+        database.withTransaction {
+            // 1. Restore any deleted default categories (match by name + type so no duplicates or transaction loss)
+            val existingCats = categoryDao.getAllSnapshot()
+            val existingKeys = existingCats.map { it.name.trim().lowercase() to it.type }.toSet()
+            val missingCats = DefaultCategories.list().filter { def ->
+                (def.name.trim().lowercase() to def.type) !in existingKeys
+            }
+            if (missingCats.isNotEmpty()) {
+                categoryDao.insertAll(missingCats)
+                restoredCount += missingCats.size
+            }
+
+            // 2. Restore default UPI & Cash payment methods if missing
+            val existingMethods = customPaymentMethodDao.getAllSnapshot()
+            if (existingMethods.none { it.name.equals("UPI", ignoreCase = true) }) {
+                customPaymentMethodDao.insertIgnore(
+                    CustomPaymentMethodEntity(
+                        name = "UPI",
+                        iconKey = "upi",
+                        isBankLinked = true,
+                        isDefault = true,
+                        baseMethod = PaymentMethod.UPI,
+                        sortOrder = 0
+                    )
+                )
+                restoredCount++
+            }
+            if (existingMethods.none { it.name.equals("Cash", ignoreCase = true) }) {
+                customPaymentMethodDao.insertIgnore(
+                    CustomPaymentMethodEntity(
+                        name = "Cash",
+                        iconKey = "cash",
+                        isBankLinked = false,
+                        isDefault = true,
+                        baseMethod = PaymentMethod.CASH,
+                        sortOrder = 1
+                    )
+                )
+                restoredCount++
+            }
+
+            // 3. Restore and re-enable default Indian banks (ICICI, BoB, SBI) if missing or disabled
+            IndianBanksCatalog.ALL.filter { it.isDefaultEnabled }.forEachIndexed { idx, template ->
+                val existingBank = userBankDao.getByKey(template.bankKey)
+                if (existingBank == null) {
+                    userBankDao.insertIgnore(
+                        UserBankEntity(
+                            bankKey = template.bankKey,
+                            name = template.name,
+                            shortCode = template.shortCode,
+                            primaryColorArgb = template.primaryColorArgb,
+                            secondaryColorArgb = template.secondaryColorArgb,
+                            sector = template.sector.label,
+                            iconKey = "monogram",
+                            isCustom = false,
+                            isEnabled = true,
+                            sortOrder = idx
+                        )
+                    )
+                    restoredCount++
+                } else if (!existingBank.isEnabled) {
+                    userBankDao.setEnabled(existingBank.id, true)
+                    restoredCount++
+                }
+            }
+        }
+        return restoredCount
+    }
+
+    suspend fun resetSettingsToDefaults(): Int {
         val mode = getActiveModeSnapshot()
         val defaultModePrefs = ModeSpecificSettings.defaultForType(mode.specializedType)
         appModeDao.updateSettingsJson(mode.id, defaultModePrefs.toJson())
@@ -819,7 +904,114 @@ class SpendWiseRepository(
             settingsDataStore.resetPreferencesPreserveBackupTimestamp()
             onRemindersChanged(settingsDataStore.getSnapshot())
         }
+        val restored = restoreMissingDefaults()
         onLedgerDataChanged()
+        return restored
+    }
+
+    // Monthly Archives & Data Retention (month-wise JSON files under filesDir/monthly_archives/)
+    suspend fun getMonthlyArchiveSummaries(zoneId: ZoneId = ZoneId.systemDefault()): List<MonthlyArchiveSummary> {
+        val manager = archiveManager ?: return emptyList()
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        val activeTxs = transactionDao.getForModeSnapshot(modeId)
+        return manager.buildSummaries(modeId, activeTxs, zoneId)
+    }
+
+    suspend fun archiveMonthToFile(
+        ym: YearMonth,
+        removeFromActiveDb: Boolean = false,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Int {
+        val manager = archiveManager ?: return 0
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        val range = DateUtils.getPeriodRange(
+            com.example.domain.model.PeriodType.MONTH,
+            ym.atDay(1),
+            FirstDayOfWeekOption.MONDAY,
+            zoneId
+        )
+        val txs = transactionDao.getInRangeForModeSnapshot(modeId, range.startMillis, range.endExclusiveMillis)
+        val budgets = budgetDao.getForMonthSnapshot(modeId, ym.year, ym.monthValue)
+        if (txs.isEmpty() && budgets.isEmpty()) return 0
+        val catsById = categoryDao.getForModeSnapshot(modeId).associateBy { it.id }
+        manager.writeArchive(modeId, ym, txs, budgets, catsById)
+        if (removeFromActiveDb) {
+            database.withTransaction {
+                txs.forEach { transactionDao.deleteById(it.id) }
+            }
+            onLedgerDataChanged()
+        }
+        return txs.size
+    }
+
+    suspend fun readArchiveJson(ym: YearMonth): String? {
+        val manager = archiveManager ?: return null
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        return manager.readArchiveJson(modeId, ym)
+    }
+
+    suspend fun restoreArchivedMonth(ym: YearMonth): Int {
+        val manager = archiveManager ?: return 0
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        val payload = manager.readArchive(modeId, ym) ?: return 0
+        val cats = categoryDao.getForModeSnapshot(modeId)
+        val (restoredTxs, restoredBudgets) = manager.restoreToEntities(payload, modeId, cats)
+        val range = DateUtils.getPeriodRange(
+            com.example.domain.model.PeriodType.MONTH,
+            ym.atDay(1),
+            FirstDayOfWeekOption.MONDAY
+        )
+        database.withTransaction {
+            // Avoid duplicating transactions that are already present in the month
+            val existingMonthTxs = transactionDao.getInRangeForModeSnapshot(modeId, range.startMillis, range.endExclusiveMillis)
+            val existingFingerprints = existingMonthTxs.map {
+                Triple(it.timestampMillis, it.amountPaise, it.displayTitle.lowercase())
+            }.toSet()
+            val toInsert = restoredTxs.filter {
+                Triple(it.timestampMillis, it.amountPaise, it.displayTitle.lowercase()) !in existingFingerprints
+            }
+            if (toInsert.isNotEmpty()) {
+                transactionDao.insertAll(toInsert)
+            }
+            val existingBudgets = budgetDao.getForMonthSnapshot(modeId, ym.year, ym.monthValue)
+                .map { it.categoryId }.toSet()
+            restoredBudgets.filter { it.categoryId !in existingBudgets }.forEach { budgetDao.upsert(it) }
+        }
+        onLedgerDataChanged()
+        return restoredTxs.size
+    }
+
+    suspend fun deleteArchiveFile(ym: YearMonth): Boolean {
+        val manager = archiveManager ?: return false
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        return manager.deleteArchive(modeId, ym)
+    }
+
+    /**
+     * Archives and optionally prunes active DB transactions older than retentionMonths.
+     * Never deletes current month data. Returns count of archived months.
+     */
+    suspend fun applyDataRetentionPolicy(
+        retentionMonths: Int,
+        autoArchiveBeforePrune: Boolean = true,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Int {
+        val cutoff = MonthlyArchiveManager.cutoffYearMonth(YearMonth.now(zoneId), retentionMonths) ?: return 0
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        val allTxs = transactionDao.getForModeSnapshot(modeId)
+        val oldMonths = allTxs
+            .map { YearMonth.from(DateUtils.toLocalDate(it.timestampMillis, zoneId)) }
+            .distinct()
+            .filter { it.isBefore(cutoff) }
+            .sorted()
+        var processed = 0
+        oldMonths.forEach { ym ->
+            if (autoArchiveBeforePrune && archiveManager != null) {
+                val archived = archiveMonthToFile(ym, removeFromActiveDb = true, zoneId = zoneId)
+                if (archived > 0) processed++
+            }
+        }
+        return processed
     }
 
     // CSV Export (scoped to active mode)
