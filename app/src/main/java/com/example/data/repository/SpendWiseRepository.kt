@@ -1315,16 +1315,36 @@ class SpendWiseRepository(
     // Full JSON Backup & Restore
     suspend fun createFullBackupJson(): String {
         val now = System.currentTimeMillis()
-        val settings = getEffectiveSettingsSnapshot()
+        val settings = settingsDataStore.getSnapshot()
+        val activeModeId = settingsDataStore.getActiveModeIdSnapshot()
+        val handledCarryoverMonths = settingsDataStore.getHandledCarryoverMonthsSnapshot()
         val cats = categoryDao.getAllSnapshot()
-        val txs = transactionDao.getAllSnapshot()
+        val txs = transactionDao.getAllIncludingDeletedSnapshot()
         val bdgs = budgetDao.getAllSnapshot()
+        val modes = appModeDao.getAllSnapshot()
+        val paymentMethods = customPaymentMethodDao.getAllSnapshot()
+        val banks = userBankDao.getAllSnapshot()
+        val stockEntries = stockEntryDao.getAllSnapshot()
+        val loans = loanDao.getAllSnapshot()
+        val loanPayments = loanPaymentDao.getAllSnapshot()
+        val businessEntries = businessEntryDao.getAllSnapshot()
+        val modeRecords = modeRecordDao.getAllSnapshot()
         val json = BackupManager.exportToJson(
             settings = settings,
             categories = cats,
             transactions = txs,
             budgets = bdgs,
-            exportedAtMillis = now
+            exportedAtMillis = now,
+            activeModeId = activeModeId,
+            handledCarryoverMonths = handledCarryoverMonths,
+            appModes = modes,
+            paymentMethods = paymentMethods,
+            banks = banks,
+            stockEntries = stockEntries,
+            loans = loans,
+            loanPayments = loanPayments,
+            businessEntries = businessEntries,
+            modeRecords = modeRecords
         )
         settingsDataStore.setLastBackupTimestamp(now)
         return json
@@ -1335,15 +1355,54 @@ class SpendWiseRepository(
             transactionDao.deleteAll()
             budgetDao.deleteAll()
             categoryDao.deleteAll()
-            categoryDao.insertAll(validated.categories)
-            transactionDao.insertAll(validated.transactions)
-            budgetDao.insertAll(validated.budgets)
+            if (validated.isFullSchemaBackup) {
+                stockEntryDao.deleteAll()
+                loanPaymentDao.deleteAll()
+                loanDao.deleteAll()
+                businessEntryDao.deleteAll()
+                modeRecordDao.deleteAll()
+                if (validated.appModes.isNotEmpty()) {
+                    appModeDao.deleteAll()
+                    validated.appModes.forEach { appModeDao.upsert(it) }
+                    appModeDao.insertIgnore(AppModeEntity.defaultPersonal())
+                }
+                if (validated.paymentMethods.isNotEmpty()) {
+                    customPaymentMethodDao.deleteAll()
+                    customPaymentMethodDao.insertAll(validated.paymentMethods)
+                }
+                if (validated.banks.isNotEmpty()) {
+                    userBankDao.deleteAll()
+                    userBankDao.insertAll(validated.banks)
+                }
+                categoryDao.insertAll(validated.categories)
+                transactionDao.insertAll(validated.transactions)
+                budgetDao.insertAll(validated.budgets)
+                if (validated.stockEntries.isNotEmpty()) stockEntryDao.insertAll(validated.stockEntries)
+                if (validated.loans.isNotEmpty()) loanDao.insertAll(validated.loans)
+                if (validated.loanPayments.isNotEmpty()) loanPaymentDao.insertAll(validated.loanPayments)
+                if (validated.businessEntries.isNotEmpty()) businessEntryDao.insertAll(validated.businessEntries)
+                if (validated.modeRecords.isNotEmpty()) modeRecordDao.insertAll(validated.modeRecords)
+            } else {
+                categoryDao.insertAll(validated.categories)
+                transactionDao.insertAll(validated.transactions)
+                budgetDao.insertAll(validated.budgets)
+            }
         }
         settingsDataStore.applyRestoredSettings(validated.settings)
-        appModeDao.updateSettingsJson(
-            AppModeIds.PERSONAL,
-            ModeSpecificSettings.fromAppSettings(validated.settings).toJson()
-        )
+        if (validated.isFullSchemaBackup) {
+            settingsDataStore.setHandledCarryoverMonths(validated.handledCarryoverMonths)
+            val resolvedModeId = if (appModeDao.getById(validated.activeModeId) != null) {
+                validated.activeModeId
+            } else {
+                AppModeIds.PERSONAL
+            }
+            settingsDataStore.setActiveModeId(resolvedModeId)
+        } else {
+            appModeDao.updateSettingsJson(
+                AppModeIds.PERSONAL,
+                ModeSpecificSettings.fromAppSettings(validated.settings).toJson()
+            )
+        }
         onRemindersChanged(validated.settings)
         onLedgerDataChanged()
     }

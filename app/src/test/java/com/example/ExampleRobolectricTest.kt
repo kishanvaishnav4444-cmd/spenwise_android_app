@@ -104,4 +104,85 @@ class ExampleRobolectricTest {
         val afterReassign = repository.transactions.first()
         assertEquals(groceriesId, afterReassign.first().categoryId)
     }
+
+    @Test
+    fun `full backup restore persists custom banks, payment methods, biometric lock, trash, and carryover months`() = runTest {
+        val settingsStore = SettingsDataStore(context)
+        val repo = SpendWiseRepository(database, settingsStore)
+        repo.ensureDefaultCategoriesSeeded()
+        val foodId = repo.categories.first().first { it.name == "Food" }.id
+
+        // Create custom bank, custom payment method, soft-deleted transaction, biometric lock, and carryover key
+        database.userBankDao().insertAll(
+            listOf(
+                com.example.data.local.entity.UserBankEntity(
+                    bankKey = "custom_axis_neo",
+                    name = "Axis Neo Savings",
+                    shortCode = "AXN",
+                    primaryColorArgb = 0xFF861F41,
+                    secondaryColorArgb = 0xFFEB1165,
+                    isCustom = true,
+                    isEnabled = true,
+                    sortOrder = 99
+                )
+            )
+        )
+        database.customPaymentMethodDao().insertAll(
+            listOf(
+                com.example.data.local.entity.CustomPaymentMethodEntity(
+                    name = "Meal Wallet",
+                    iconKey = "wallet",
+                    isBankLinked = false,
+                    isDefault = false,
+                    baseMethod = PaymentMethod.OTHER,
+                    sortOrder = 10
+                )
+            )
+        )
+        repo.insertTransaction(
+            TransactionEntity(
+                type = TransactionType.EXPENSE,
+                amountPaise = 12_500L,
+                categoryId = foodId,
+                description = "Deleted Cafe",
+                timestampMillis = 1795850000000L,
+                paymentMethod = PaymentMethod.OTHER,
+                paymentMethodName = "Meal Wallet",
+                bankName = "Axis Neo Savings",
+                bankKey = "custom_axis_neo",
+                isDeleted = true,
+                deletedAtMillis = 1795850500000L,
+                title = "Cafe Coffee"
+            )
+        )
+        settingsStore.setBiometricLockEnabled(true)
+        settingsStore.setHandledCarryoverMonths(setOf("1:2026-10"))
+
+        val json = repo.createFullBackupJson()
+
+        // Wipe everything including banks & payment methods
+        repo.deleteAllData()
+        database.userBankDao().deleteAll()
+        database.customPaymentMethodDao().deleteAll()
+        assertEquals(0, database.userBankDao().getAllSnapshot().size)
+        assertEquals(0, database.customPaymentMethodDao().getAllSnapshot().size)
+        assertEquals(false, settingsStore.getSnapshot().biometricLockEnabled)
+        assertTrue(settingsStore.getHandledCarryoverMonthsSnapshot().isEmpty())
+
+        // Restore
+        val parsed = BackupManager.parseAndValidate(json)
+        assertTrue(parsed is BackupParseResult.Valid)
+        repo.restoreFromBackup((parsed as BackupParseResult.Valid).data)
+
+        assertTrue(database.userBankDao().getAllSnapshot().any { it.bankKey == "custom_axis_neo" })
+        assertTrue(database.customPaymentMethodDao().getAllSnapshot().any { it.name == "Meal Wallet" })
+        val restoredAllTxs = database.transactionDao().getAllIncludingDeletedSnapshot()
+        assertEquals(1, restoredAllTxs.size)
+        assertTrue(restoredAllTxs.first().isDeleted)
+        assertEquals("Meal Wallet", restoredAllTxs.first().paymentMethodName)
+        assertEquals("Axis Neo Savings", restoredAllTxs.first().bankName)
+        assertEquals("Cafe Coffee", restoredAllTxs.first().title)
+        assertTrue(settingsStore.getSnapshot().biometricLockEnabled)
+        assertEquals(setOf("1:2026-10"), settingsStore.getHandledCarryoverMonthsSnapshot())
+    }
 }

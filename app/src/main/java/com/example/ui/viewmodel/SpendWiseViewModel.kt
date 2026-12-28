@@ -1822,11 +1822,12 @@ class SpendWiseViewModel(
     fun restoreBackup(data: ValidatedBackupData, onRestored: () -> Unit = {}) {
         viewModelScope.launch {
             repository.restoreFromBackup(data)
-            _uiEvents.emit(
-                UiEvent.ShowSnackbar(
-                    "Restored ${data.transactions.size} transactions and ${data.budgets.size} budgets"
-                )
-            )
+            val message = if (data.isFullSchemaBackup) {
+                "Restored ${data.transactions.size} transactions, ${data.budgets.size} budgets, ${data.banks.size} banks & ${data.paymentMethods.size} payment methods"
+            } else {
+                "Restored ${data.transactions.size} transactions and ${data.budgets.size} budgets"
+            }
+            _uiEvents.emit(UiEvent.ShowSnackbar(message))
             onRestored()
         }
     }

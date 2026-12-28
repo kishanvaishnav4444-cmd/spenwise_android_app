@@ -78,6 +78,9 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE isDeleted = 0 ORDER BY timestampMillis DESC, id DESC")
     suspend fun getAllSnapshot(): List<TransactionEntity>
 
+    @Query("SELECT * FROM transactions ORDER BY timestampMillis DESC, id DESC")
+    suspend fun getAllIncludingDeletedSnapshot(): List<TransactionEntity>
+
     @Query("SELECT * FROM transactions WHERE modeId = :modeId AND isDeleted = 0 ORDER BY timestampMillis DESC, id DESC")
     suspend fun getForModeSnapshot(modeId: Long): List<TransactionEntity>
 
@@ -203,6 +206,9 @@ interface AppModeDao {
 
     @Query("DELETE FROM app_modes WHERE isDefault = 0")
     suspend fun deleteAllCustomModes()
+
+    @Query("DELETE FROM app_modes")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -249,11 +255,17 @@ interface LoanDao {
     @Query("SELECT * FROM loans WHERE modeId = :modeId ORDER BY startDateMillis DESC, id DESC")
     fun observeForMode(modeId: Long): Flow<List<LoanEntity>>
 
+    @Query("SELECT * FROM loans ORDER BY startDateMillis DESC, id DESC")
+    suspend fun getAllSnapshot(): List<LoanEntity>
+
     @Query("SELECT * FROM loans WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): LoanEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(loan: LoanEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(loans: List<LoanEntity>)
 
     @Update
     suspend fun update(loan: LoanEntity)
@@ -273,8 +285,14 @@ interface LoanPaymentDao {
     @Query("SELECT * FROM loan_payments WHERE modeId = :modeId ORDER BY paymentDateMillis DESC, id DESC")
     fun observeForMode(modeId: Long): Flow<List<LoanPaymentEntity>>
 
+    @Query("SELECT * FROM loan_payments ORDER BY paymentDateMillis DESC, id DESC")
+    suspend fun getAllSnapshot(): List<LoanPaymentEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(payment: LoanPaymentEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(payments: List<LoanPaymentEntity>)
 
     @Update
     suspend fun update(payment: LoanPaymentEntity)
@@ -297,11 +315,17 @@ interface BusinessEntryDao {
     @Query("SELECT * FROM business_entries WHERE modeId = :modeId ORDER BY dateMillis DESC, id DESC")
     fun observeForMode(modeId: Long): Flow<List<BusinessEntryEntity>>
 
+    @Query("SELECT * FROM business_entries ORDER BY dateMillis DESC, id DESC")
+    suspend fun getAllSnapshot(): List<BusinessEntryEntity>
+
     @Query("SELECT * FROM business_entries WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): BusinessEntryEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entry: BusinessEntryEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entries: List<BusinessEntryEntity>)
 
     @Update
     suspend fun update(entry: BusinessEntryEntity)
@@ -321,11 +345,17 @@ interface ModeRecordDao {
     @Query("SELECT * FROM mode_records WHERE modeId = :modeId ORDER BY dateMillis DESC, id DESC")
     fun observeForMode(modeId: Long): Flow<List<ModeRecordEntity>>
 
+    @Query("SELECT * FROM mode_records ORDER BY dateMillis DESC, id DESC")
+    suspend fun getAllSnapshot(): List<ModeRecordEntity>
+
     @Query("SELECT * FROM mode_records WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): ModeRecordEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(record: ModeRecordEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(records: List<ModeRecordEntity>)
 
     @Update
     suspend fun update(record: ModeRecordEntity)
@@ -360,6 +390,9 @@ interface CustomPaymentMethodDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(method: CustomPaymentMethodEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(methods: List<CustomPaymentMethodEntity>)
+
     @Update
     suspend fun update(method: CustomPaymentMethodEntity)
 
@@ -368,6 +401,9 @@ interface CustomPaymentMethodDao {
 
     @Query("DELETE FROM custom_payment_methods WHERE id = :id AND isDefault = 0")
     suspend fun deleteCustomById(id: Long)
+
+    @Query("DELETE FROM custom_payment_methods")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -377,6 +413,9 @@ interface UserBankDao {
 
     @Query("SELECT * FROM user_banks WHERE isEnabled = 1 ORDER BY sortOrder ASC, name ASC")
     fun observeEnabled(): Flow<List<UserBankEntity>>
+
+    @Query("SELECT * FROM user_banks ORDER BY sortOrder ASC, name ASC")
+    suspend fun getAllSnapshot(): List<UserBankEntity>
 
     @Query("SELECT * FROM user_banks WHERE bankKey = :bankKey LIMIT 1")
     suspend fun getByKey(bankKey: String): UserBankEntity?
@@ -390,6 +429,9 @@ interface UserBankDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(bank: UserBankEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(banks: List<UserBankEntity>)
+
     @Update
     suspend fun update(bank: UserBankEntity)
 
@@ -398,4 +440,7 @@ interface UserBankDao {
 
     @Delete
     suspend fun delete(bank: UserBankEntity)
+
+    @Query("DELETE FROM user_banks")
+    suspend fun deleteAll()
 }

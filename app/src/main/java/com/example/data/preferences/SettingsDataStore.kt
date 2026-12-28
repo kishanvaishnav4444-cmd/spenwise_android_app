@@ -73,6 +73,18 @@ class SettingsDataStore(private val context: Context) {
         prefs[Keys.HANDLED_CARRYOVER_MONTHS] ?: emptySet()
     }
 
+    suspend fun getHandledCarryoverMonthsSnapshot(): Set<String> = handledCarryoverMonthsFlow.first()
+
+    suspend fun setHandledCarryoverMonths(keys: Set<String>) {
+        context.spendWiseDataStore.edit { prefs ->
+            if (keys.isEmpty()) {
+                prefs.remove(Keys.HANDLED_CARRYOVER_MONTHS)
+            } else {
+                prefs[Keys.HANDLED_CARRYOVER_MONTHS] = keys
+            }
+        }
+    }
+
     suspend fun markCarryoverMonthHandled(modeScopedKey: String) {
         context.spendWiseDataStore.edit { prefs ->
             val current = prefs[Keys.HANDLED_CARRYOVER_MONTHS] ?: emptySet()
@@ -313,6 +325,7 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.ICON_PACK] = settings.iconPack.name
             prefs[Keys.DATE_FORMAT] = settings.dateFormat.name
             prefs[Keys.FIRST_DAY_OF_WEEK] = settings.firstDayOfWeek.name
+            prefs[Keys.BIOMETRIC_LOCK] = settings.biometricLockEnabled
             prefs[Keys.LOW_BALANCE_THRESHOLD_PAISE] = settings.lowBalanceThresholdPaise
             prefs[Keys.BUDGET_WARNING_PERCENT] = settings.budgetWarningPercent
             prefs[Keys.WARN_INSUFFICIENT_BALANCE] = settings.warnOnInsufficientBalance

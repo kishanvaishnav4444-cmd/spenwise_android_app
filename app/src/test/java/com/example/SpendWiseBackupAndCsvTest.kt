@@ -242,5 +242,179 @@ class SpendWiseBackupAndCsvTest {
         val res = BackupManager.parseAndValidate(brokenRefJson)
         assertTrue(res is BackupParseResult.Invalid)
         assertTrue((res as BackupParseResult.Invalid).reason.contains("missing category", ignoreCase = true))
+
+        // Duplicate bank keys rejected
+        val dupBankJson = """
+            {
+              "appName": "SpendWise",
+              "schemaVersion": 2,
+              "exportedAtMillis": 1795850000000,
+              "settings": {"themeMode": "SYSTEM", "dateFormat": "DD_MM_YYYY", "firstDayOfWeek": "MONDAY", "biometricLockEnabled": false},
+              "categories": [],
+              "transactions": [],
+              "budgets": [],
+              "banks": [
+                {"id": 1, "bankKey": "hdfc", "name": "HDFC Bank", "shortCode": "HDFC", "primaryColorArgb": 1, "secondaryColorArgb": 2},
+                {"id": 2, "bankKey": "hdfc", "name": "HDFC Duplicate", "shortCode": "HDFC", "primaryColorArgb": 1, "secondaryColorArgb": 2}
+              ]
+            }
+        """.trimIndent()
+        assertTrue(BackupManager.parseAndValidate(dupBankJson) is BackupParseResult.Invalid)
+
+        // Duplicate payment method names (case-insensitive) rejected
+        val dupMethodJson = """
+            {
+              "appName": "SpendWise",
+              "schemaVersion": 2,
+              "exportedAtMillis": 1795850000000,
+              "settings": {"themeMode": "SYSTEM", "dateFormat": "DD_MM_YYYY", "firstDayOfWeek": "MONDAY", "biometricLockEnabled": false},
+              "categories": [],
+              "transactions": [],
+              "budgets": [],
+              "paymentMethods": [
+                {"id": 1, "name": "UPI", "iconKey": "qr_code", "baseMethod": "UPI"},
+                {"id": 2, "name": "upi", "iconKey": "qr_code", "baseMethod": "UPI"}
+              ]
+            }
+        """.trimIndent()
+        assertTrue(BackupManager.parseAndValidate(dupMethodJson) is BackupParseResult.Invalid)
+
+        // Orphan loanPayment pointing to missing loanId rejected
+        val orphanLoanPaymentJson = """
+            {
+              "appName": "SpendWise",
+              "schemaVersion": 2,
+              "exportedAtMillis": 1795850000000,
+              "settings": {"themeMode": "SYSTEM", "dateFormat": "DD_MM_YYYY", "firstDayOfWeek": "MONDAY", "biometricLockEnabled": false},
+              "categories": [],
+              "transactions": [],
+              "budgets": [],
+              "loans": [],
+              "loanPayments": [
+                {"id": 1, "modeId": 1, "loanId": 999, "amountPaise": 5000, "paymentDateMillis": 1795850000000}
+              ]
+            }
+        """.trimIndent()
+        assertTrue(BackupManager.parseAndValidate(orphanLoanPaymentJson) is BackupParseResult.Invalid)
+    }
+
+    @Test
+    fun `v2 full backup round trip preserves banks, payment methods, modes, trash, stocks, loans, business, mode records, and zero budgets`() {
+        val settings = AppSettings(
+            themeMode = ThemeMode.DARK,
+            biometricLockEnabled = true,
+            transactionSoundsEnabled = false,
+            actionSoundsEnabled = true,
+            notificationSoundEnabled = true,
+            customExpenseSoundUri = "content://sounds/expense.mp3",
+            customIncomeSoundUri = "content://sounds/income.mp3",
+            customNotificationSoundUri = "content://sounds/notify.mp3"
+        )
+        val categories = listOf(
+            CategoryEntity(1L, "Food", TransactionType.EXPENSE, "restaurant", 0xFFE06D3B, true, 0, modeId = 0L),
+            CategoryEntity(2L, "Side Hustle", TransactionType.INCOME, "work", 0xFF0F7B53, false, 1, modeId = 2L)
+        )
+        val modes = listOf(
+            com.example.data.local.entity.AppModeEntity.defaultPersonal("{\"themePalette\":\"EMERALD\"}"),
+            com.example.data.local.entity.AppModeEntity(
+                id = 2L,
+                name = "Biz Studio",
+                kind = com.example.domain.model.AppModeKind.CUSTOM,
+                iconKey = "store",
+                colorArgb = 0xFF1E88E5,
+                enableInvestments = true,
+                settingsJson = "{\"businessName\":\"Vaishnav Mart\"}",
+                isDefault = false,
+                sortOrder = 1,
+                modeType = com.example.domain.model.SpecializedModeType.BUSINESS.name
+            )
+        )
+        val methods = listOf(
+            com.example.data.local.entity.CustomPaymentMethodEntity(1L, "UPI", "qr_code", true, true, PaymentMethod.UPI, 0),
+            com.example.data.local.entity.CustomPaymentMethodEntity(2L, "Sodexo Card", "credit_card", false, false, PaymentMethod.OTHER, 1)
+        )
+        val banks = listOf(
+            com.example.data.local.entity.UserBankEntity(1L, "icici", "ICICI Bank", "ICICI", 0xFFB02A30, 0xFFF37021, "Private", "monogram", false, true, 0),
+            com.example.data.local.entity.UserBankEntity(2L, "custom_coop", "My Co-op Bank", "MCB", 0xFF2255AA, 0xFF55AAEE, "Custom", "monogram", true, true, 1)
+        )
+        val txs = listOf(
+            TransactionEntity(
+                id = 10L,
+                type = TransactionType.EXPENSE,
+                amountPaise = 25_000L,
+                categoryId = 1L,
+                description = "Lunch",
+                timestampMillis = 1795850000000L,
+                paymentMethod = PaymentMethod.OTHER,
+                modeId = 2L,
+                paymentMethodName = "Sodexo Card",
+                bankName = "My Co-op Bank",
+                bankKey = "custom_coop",
+                isDeleted = true,
+                deletedAtMillis = 1795850999000L,
+                title = "Team Lunch"
+            )
+        )
+        // Multi-mode same-month budget + 0L limit budget (after deficit carryover)
+        val budgets = listOf(
+            BudgetEntity(1L, 2026, 11, BudgetEntity.OVERALL_CATEGORY_ID, 0L, modeId = 1L),
+            BudgetEntity(2L, 2026, 11, BudgetEntity.OVERALL_CATEGORY_ID, 5_000_000L, modeId = 2L)
+        )
+        val stocks = listOf(
+            com.example.data.local.entity.StockEntryEntity(id = 1L, modeId = 2L, symbol = "TCS", companyName = "TCS Ltd", quantity = 2.0, buyPricePaise = 380_000L, investedAmountPaise = 760_000L)
+        )
+        val loans = listOf(
+            com.example.data.local.entity.LoanEntity(id = 5L, modeId = 2L, name = "Car Loan", principalPaise = 50_000_000L, annualInterestRatePercent = 9.0, tenureMonths = 60, startDateMillis = 1795800000000L)
+        )
+        val loanPayments = listOf(
+            com.example.data.local.entity.LoanPaymentEntity(id = 6L, modeId = 2L, loanId = 5L, amountPaise = 1_000_000L, paymentDateMillis = 1795850000000L)
+        )
+        val bizEntries = listOf(
+            com.example.data.local.entity.BusinessEntryEntity(id = 7L, modeId = 2L, title = "Inv #1", totalAmountPaise = 118_000L, baseAmountPaise = 100_000L, gstAmountPaise = 18_000L, gstRatePercent = 18.0, dateMillis = 1795850000000L)
+        )
+        val modeRecords = listOf(
+            com.example.data.local.entity.ModeRecordEntity(id = 8L, modeId = 2L, recordType = "GOAL", title = "Emergency Fund", amountPaise = 10_000_000L)
+        )
+        val carryover = setOf("1:2026-10", "2:2026-11")
+
+        val json = BackupManager.exportToJson(
+            settings = settings,
+            categories = categories,
+            transactions = txs,
+            budgets = budgets,
+            exportedAtMillis = 1795851000000L,
+            activeModeId = 2L,
+            handledCarryoverMonths = carryover,
+            appModes = modes,
+            paymentMethods = methods,
+            banks = banks,
+            stockEntries = stocks,
+            loans = loans,
+            loanPayments = loanPayments,
+            businessEntries = bizEntries,
+            modeRecords = modeRecords
+        )
+
+        val result = BackupManager.parseAndValidate(json)
+        assertTrue("Full v2 backup must parse cleanly", result is BackupParseResult.Valid)
+        val data = (result as BackupParseResult.Valid).data
+        assertTrue(data.isFullSchemaBackup)
+        assertEquals(2L, data.activeModeId)
+        assertEquals(carryover, data.handledCarryoverMonths)
+        assertEquals(modes, data.appModes)
+        assertEquals(methods, data.paymentMethods)
+        assertEquals(banks, data.banks)
+        assertEquals(txs, data.transactions)
+        assertEquals(budgets, data.budgets)
+        assertEquals(stocks, data.stockEntries)
+        assertEquals(loans, data.loans)
+        assertEquals(loanPayments, data.loanPayments)
+        assertEquals(bizEntries, data.businessEntries)
+        assertEquals(modeRecords, data.modeRecords)
+        assertEquals(settings.customExpenseSoundUri, data.settings.customExpenseSoundUri)
+        assertEquals(settings.customIncomeSoundUri, data.settings.customIncomeSoundUri)
+        assertEquals(settings.customNotificationSoundUri, data.settings.customNotificationSoundUri)
+        assertEquals(settings.biometricLockEnabled, data.settings.biometricLockEnabled)
+        assertFalse(data.settings.transactionSoundsEnabled)
     }
 }

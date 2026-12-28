@@ -152,6 +152,10 @@ import com.example.audio.LocalSpendWiseSoundPlayer
 import com.example.ui.components.CustomSoundPickerDialog
 import com.example.ui.components.CustomSoundRow
 import com.example.ui.components.CustomSoundSlot
+import com.example.ui.components.ExpandableSettingsCard
+import com.example.ui.components.SettingsCompactActionPill
+import com.example.ui.components.SettingsInlineGroupLabel
+import com.example.ui.components.SettingsQuickTile
 import com.example.domain.util.ValidationUtils
 import com.example.notifications.DailyReminderScheduler
 import com.example.ui.theme.SpendWiseThemeExtras
@@ -263,6 +267,11 @@ fun SettingsScreen(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    var expandedSection by remember { mutableStateOf<String?>(null) }
+    fun toggleSection(key: String) {
+        expandedSection = if (expandedSection == key) null else key
     }
 
     var showThemeDialog by remember { mutableStateOf(false) }
@@ -457,10 +466,10 @@ fun SettingsScreen(
             top = statusBarTop + 12.dp,
             bottom = bottomContentPadding + 88.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "header") {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "Settings",
                     style = MaterialTheme.typography.headlineMedium,
@@ -474,100 +483,169 @@ fun SettingsScreen(
             }
         }
 
-        // Workspace Mode Studio Section
-        item(key = "workspace_modes_group") {
-            SettingsSectionCard(title = "Workspace Mode") {
-                SettingsRow(
-                    icon = modeIconVector(activeMode.iconKey),
-                    title = "Active Mode: ${activeMode.name}",
-                    subtitle = "$modesCount mode${if (modesCount == 1) "" else "s"} available · ${modeFeatureSummary(activeMode)}",
-                    onClick = onOpenModeSwitcher,
-                    testTag = "settings_switch_mode_row"
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                SettingsRow(
-                    icon = Icons.Rounded.AddCircleOutline,
-                    title = "Create Custom Mode",
-                    subtitle = "Build a custom workspace with your selected features & own settings",
-                    onClick = onCreateCustomMode,
-                    testTag = "settings_create_custom_mode_row"
-                )
-                if (!activeMode.isDefault) {
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsRow(
-                        icon = Icons.Rounded.Tune,
-                        title = "Customize ${activeMode.name} Features",
-                        subtitle = "Edit enabled modules, icon, name & color theme",
-                        onClick = onEditActiveCustomMode,
-                        testTag = "settings_edit_custom_mode_row"
-                    )
-                }
-            }
-        }
-
-        // Monthly Backup Reminder Card
+        // Compact overdue backup strip (only shown when overdue or never backed up)
         item(key = "backup_reminder") {
             val lastBackup = settings.lastBackupTimestampMillis
             val daysSinceBackup = lastBackup?.let {
                 ChronoUnit.DAYS.between(DateUtils.toLocalDate(it), LocalDate.now()).coerceAtLeast(0L)
             }
             val needsBackup = lastBackup == null || (daysSinceBackup != null && daysSinceBackup >= 30L)
-            val cardBg = if (needsBackup) semantic.warningContainer else MaterialTheme.colorScheme.primaryContainer
-            val accentColor = if (needsBackup) semantic.warning else MaterialTheme.colorScheme.primary
-
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_backup_reminder_card"),
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = cardBg)
-            ) {
-                Column(modifier = Modifier.padding(18.dp)) {
+            if (needsBackup) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = semantic.warningContainer,
+                    border = BorderStroke(1.dp, semantic.warning.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_backup_reminder_card")
+                ) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Backup,
                             contentDescription = null,
-                            tint = accentColor
+                            tint = semantic.warning,
+                            modifier = Modifier.size(20.dp)
                         )
-                        Text(
-                            text = if (needsBackup) "Monthly Backup Reminder" else "Backup Up to Date",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    val lastText = if (lastBackup == null) {
-                        "Last backup: Never. SpendWise stores everything privately on this phone — saving a monthly JSON backup protects your records."
-                    } else {
-                        val dateStr = DateUtils.formatDate(lastBackup, settings.dateFormat)
-                        val age = if (daysSinceBackup == 0L) "today" else "$daysSinceBackup day${if (daysSinceBackup == 1L) "" else "s"} ago"
-                        "Last backup: $dateStr ($age). We recommend creating a fresh backup at least once a month."
-                    }
-                    Text(
-                        text = lastText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(
-                        onClick = { backupCreateLauncher.launch("spendwise_backup_$dateStamp.json") },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.testTag("reminder_backup_now_button")
-                    ) {
-                        Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Create Backup Now")
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (lastBackup == null) "No backup saved yet" else "Backup is $daysSinceBackup days old",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Save a JSON copy to protect all data & settings",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+                            )
+                        }
+                        Button(
+                            onClick = { backupCreateLauncher.launch("spendwise_backup_$dateStamp.json") },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("reminder_backup_now_button")
+                        ) {
+                            Text("Backup", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }
         }
 
-        // Appearance & Display (Per-Mode)
+        // Workspace Mode Card (combined active mode + New/Customize actions)
+        item(key = "workspace_modes_group") {
+            SettingsSectionCard(title = "Workspace Mode") {
+                SettingsRow(
+                    icon = modeIconVector(activeMode.iconKey),
+                    title = activeMode.name,
+                    subtitle = "$modesCount mode${if (modesCount == 1) "" else "s"} · ${modeFeatureSummary(activeMode)}",
+                    onClick = onOpenModeSwitcher,
+                    testTag = "settings_switch_mode_row"
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SettingsCompactActionPill(
+                        icon = Icons.Rounded.AddCircleOutline,
+                        label = "New Mode",
+                        onClick = onCreateCustomMode,
+                        testTag = "settings_create_custom_mode_row",
+                        modifier = Modifier.weight(1f),
+                        emphasized = true
+                    )
+                    if (!activeMode.isDefault) {
+                        SettingsCompactActionPill(
+                            icon = Icons.Rounded.Tune,
+                            label = "Edit Features",
+                            onClick = onEditActiveCustomMode,
+                            testTag = "settings_edit_custom_mode_row",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Compact 2x2 Quick Manage Grid (replaces 4 stacked full-width rows)
+        if (activeMode.hasLedgerFeatures) {
+            item(key = "ledger_manage_grid") {
+                val enabledBankCount = remember(banks) { banks.count { it.isEnabled } }
+                val methodCount = paymentMethods.size
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Manage Data",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SettingsQuickTile(
+                            icon = Icons.Rounded.Category,
+                            title = "Categories",
+                            subtitle = "Income & expense",
+                            onClick = onOpenCategories,
+                            testTag = "settings_categories_row",
+                            modifier = Modifier.weight(1f)
+                        )
+                        SettingsQuickTile(
+                            icon = Icons.Rounded.Payments,
+                            title = "Payments",
+                            subtitle = if (methodCount == 0) "UPI, Cash" else "$methodCount method${if (methodCount == 1) "" else "s"}",
+                            onClick = onOpenPaymentMethods,
+                            testTag = "settings_payment_methods_row",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SettingsQuickTile(
+                            icon = Icons.Rounded.AccountBalance,
+                            title = "Banks",
+                            subtitle = if (enabledBankCount == 0) "ICICI, BoB, SBI" else "$enabledBankCount enabled",
+                            onClick = onOpenBanks,
+                            testTag = "settings_banks_row",
+                            modifier = Modifier.weight(1f)
+                        )
+                        SettingsQuickTile(
+                            icon = Icons.Rounded.DeleteOutline,
+                            title = "Trash / Bin",
+                            subtitle = if (deletedTransactionCount == 0) "Empty" else "$deletedTransactionCount deleted",
+                            onClick = onOpenTrash,
+                            testTag = "settings_trash_row",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Personalization: Appearance & Display (Expandable — all 8 settings kept!)
         item(key = "appearance_group") {
-            SettingsSectionCard(title = "Appearance & Display (${activeMode.name})") {
+            val summary = "${settings.themeMode.label} · ${settings.themePalette.label} · ${settings.fontStyle.label} · ${settings.iconPack.label}"
+            ExpandableSettingsCard(
+                icon = Icons.Rounded.Palette,
+                title = "Appearance & Display",
+                summary = summary,
+                expanded = expandedSection == "appearance",
+                onToggle = { toggleSection("appearance") },
+                headerTestTag = "settings_appearance_expand_row",
+                badgeText = activeMode.name
+            ) {
+                SettingsInlineGroupLabel("Theme & Colors")
                 SettingsRow(
                     icon = Icons.Rounded.Palette,
                     title = "Theme Mode",
@@ -584,37 +662,18 @@ fun SettingsScreen(
                         .testTag("settings_color_theme_row"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ColorLens,
-                        contentDescription = null,
-                        tint = semantic.iconAccent
-                    )
+                    Icon(imageVector = Icons.Rounded.ColorLens, contentDescription = null, tint = semantic.iconAccent)
                     Spacer(modifier = Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Color Theme",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = settings.themePalette.label,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text("Color Theme", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                        Text(settings.themePalette.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         PaletteSwatchDot(Color(settings.themePalette.previewPrimaryArgb))
                         PaletteSwatchDot(Color(settings.themePalette.previewAccentArgb))
                     }
                     Spacer(modifier = Modifier.width(6.dp))
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 SettingsRow(
@@ -633,33 +692,18 @@ fun SettingsScreen(
                         .testTag("settings_icon_color_row"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Style,
-                        contentDescription = null,
-                        tint = semantic.iconAccent
-                    )
+                    Icon(imageVector = Icons.Rounded.Style, contentDescription = null, tint = semantic.iconAccent)
                     Spacer(modifier = Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Icon Color",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = settings.iconColorTheme.label,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text("Icon Color", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                        Text(settings.iconColorTheme.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     PaletteSwatchDot(semantic.iconAccent)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsInlineGroupLabel("Fonts, Icons & Numbers")
                 SettingsRow(
                     icon = Icons.Rounded.FontDownload,
                     title = "Font Style",
@@ -687,7 +731,7 @@ fun SettingsScreen(
                 SettingsToggleRow(
                     icon = Icons.Rounded.Pin,
                     title = "Show Paise Decimals",
-                    subtitle = if (settings.showDecimals) "Display exact decimals (e.g. ₹1,250.00)" else "Hide .00 on whole rupees (e.g. ₹1,250)",
+                    subtitle = if (settings.showDecimals) "Exact decimals (₹1,250.00)" else "Whole rupees (₹1,250)",
                     checked = settings.showDecimals,
                     onCheckedChange = onShowDecimalsToggle,
                     testTag = "settings_show_decimals_switch"
@@ -695,21 +739,32 @@ fun SettingsScreen(
             }
         }
 
-        // Daily Expense & Income Reminders
-        item(key = "daily_reminders_group") {
+        // Combined Notifications, Reminders & Sound Effects (Expandable)
+        item(key = "notifications_sounds_group") {
             val activeTimes = DailyReminderScheduler.adjustTimesForCount(
                 settings.dailyReminderTimes,
                 settings.dailyReminderCount
             )
             val formattedTimes = activeTimes.joinToString(", ") { DailyReminderScheduler.formatTime12Hour(it) }
-            SettingsSectionCard(title = "Daily Reminders") {
+            val remStatus = if (settings.dailyReminderEnabled) "Reminders ${settings.dailyReminderCount}x/day" else "Reminders Off"
+            val soundStatus = if (settings.transactionSoundsEnabled || settings.actionSoundsEnabled || settings.notificationSoundEnabled) "Sounds On" else "Sounds Off"
+
+            ExpandableSettingsCard(
+                icon = Icons.Rounded.NotificationsActive,
+                title = "Notifications & Sounds",
+                summary = "$remStatus · $soundStatus",
+                expanded = expandedSection == "sounds",
+                onToggle = { toggleSection("sounds") },
+                headerTestTag = "settings_sounds_expand_row"
+            ) {
+                SettingsInlineGroupLabel("Daily Reminders")
                 SettingsToggleRow(
                     icon = Icons.Rounded.NotificationsActive,
                     title = "Daily Expense Reminders",
                     subtitle = if (settings.dailyReminderEnabled) {
-                        "Active · ${settings.dailyReminderCount}x daily ($formattedTimes)"
+                        "${settings.dailyReminderCount}x daily ($formattedTimes)"
                     } else {
-                        "Get reminded to log your daily expenses or income"
+                        "Remind me to log daily expenses or income"
                     },
                     checked = settings.dailyReminderEnabled,
                     onCheckedChange = { wantEnable ->
@@ -730,28 +785,21 @@ fun SettingsScreen(
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 SettingsRow(
                     icon = Icons.Rounded.Alarm,
-                    title = "Reminder Frequency & Times",
-                    subtitle = "${settings.dailyReminderCount} time${if (settings.dailyReminderCount == 1) "" else "s"} a day · $formattedTimes",
+                    title = "Reminder Schedule",
+                    subtitle = "${settings.dailyReminderCount} time${if (settings.dailyReminderCount == 1) "" else "s"}/day · $formattedTimes",
                     onClick = { showReminderScheduleDialog = true },
                     testTag = "settings_reminder_schedule_row"
                 )
-            }
-        }
-
-        // App Sounds & Custom Sound Pickers
-        item(key = "sound_effects_group") {
-            SettingsSectionCard(title = "Sound Effects") {
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsInlineGroupLabel("Transaction Sounds")
                 SettingsToggleRow(
                     icon = Icons.Rounded.VolumeUp,
                     title = "Transaction Sounds",
-                    subtitle = "Play sound when creating an expense or income entry",
+                    subtitle = "Play sound when saving expense or income",
                     checked = settings.transactionSoundsEnabled,
                     onCheckedChange = { enabled ->
                         onTransactionSoundsToggle(enabled)
-                        if (enabled) soundPlayer?.playPreview(
-                            AppSoundEffect.INCOME_CREDIT,
-                            settings.customIncomeSoundUri
-                        )
+                        if (enabled) soundPlayer?.playPreview(AppSoundEffect.INCOME_CREDIT, settings.customIncomeSoundUri)
                     },
                     testTag = "settings_transaction_sounds_switch"
                 )
@@ -760,9 +808,7 @@ fun SettingsScreen(
                     icon = Icons.Rounded.ArrowUpward,
                     title = "Expense Sound",
                     customUri = settings.customExpenseSoundUri,
-                    onPreview = {
-                        soundPlayer?.playPreview(AppSoundEffect.EXPENSE_DEBIT, settings.customExpenseSoundUri)
-                    },
+                    onPreview = { soundPlayer?.playPreview(AppSoundEffect.EXPENSE_DEBIT, settings.customExpenseSoundUri) },
                     onClick = { activeSoundPickerSlot = CustomSoundSlot.EXPENSE },
                     testTag = "settings_custom_expense_sound_row",
                     previewTestTag = "settings_preview_expense_sound_button"
@@ -772,18 +818,17 @@ fun SettingsScreen(
                     icon = Icons.Rounded.ArrowDownward,
                     title = "Income Sound",
                     customUri = settings.customIncomeSoundUri,
-                    onPreview = {
-                        soundPlayer?.playPreview(AppSoundEffect.INCOME_CREDIT, settings.customIncomeSoundUri)
-                    },
+                    onPreview = { soundPlayer?.playPreview(AppSoundEffect.INCOME_CREDIT, settings.customIncomeSoundUri) },
                     onClick = { activeSoundPickerSlot = CustomSoundSlot.INCOME },
                     testTag = "settings_custom_income_sound_row",
                     previewTestTag = "settings_preview_income_sound_button"
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsInlineGroupLabel("Action & Notification Sounds")
                 SettingsToggleRow(
                     icon = Icons.Rounded.TouchApp,
                     title = "Action & Alert Sounds",
-                    subtitle = "Play subtle feedback for saves, deletes, restores, and budget warnings",
+                    subtitle = "Saves, deletes, restores & budget warnings",
                     checked = settings.actionSoundsEnabled,
                     onCheckedChange = { enabled ->
                         onActionSoundsToggle(enabled)
@@ -791,372 +836,336 @@ fun SettingsScreen(
                     },
                     testTag = "settings_action_sounds_switch"
                 )
+                SettingsToggleRow(
+                    icon = Icons.Rounded.NotificationsActive,
+                    title = "Notification Sound",
+                    subtitle = "Sound for SpendWise reminder notifications",
+                    checked = settings.notificationSoundEnabled,
+                    onCheckedChange = { enabled ->
+                        onNotificationSoundToggle(enabled)
+                        if (enabled) soundPlayer?.playPreview(AppSoundEffect.NOTIFICATION, settings.customNotificationSoundUri)
+                    },
+                    testTag = "settings_notification_sound_switch"
+                )
+                CustomSoundRow(
+                    icon = Icons.Rounded.NotificationsActive,
+                    title = "Custom Notification Sound",
+                    customUri = settings.customNotificationSoundUri,
+                    onPreview = { soundPlayer?.playPreview(AppSoundEffect.NOTIFICATION, settings.customNotificationSoundUri) },
+                    onClick = { activeSoundPickerSlot = CustomSoundSlot.NOTIFICATION },
+                    testTag = "settings_custom_notification_sound_row",
+                    previewTestTag = "settings_preview_notification_sound_button"
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                        .padding(start = 16.dp, end = 16.dp, bottom = 14.dp, top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ActionSoundTestPill(
                         label = "Save",
                         onClick = { soundPlayer?.playPreview(AppSoundEffect.ACTION_SAVE) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("settings_test_sound_save")
+                        modifier = Modifier.weight(1f).testTag("settings_test_sound_save")
                     )
                     ActionSoundTestPill(
                         label = "Delete",
                         onClick = { soundPlayer?.playPreview(AppSoundEffect.DELETE) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("settings_test_sound_delete")
+                        modifier = Modifier.weight(1f).testTag("settings_test_sound_delete")
                     )
                     ActionSoundTestPill(
                         label = "Alert",
                         onClick = { soundPlayer?.playPreview(AppSoundEffect.BUDGET_WARNING) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("settings_test_sound_warning")
+                        modifier = Modifier.weight(1f).testTag("settings_test_sound_warning")
+                    )
+                    ActionSoundTestPill(
+                        label = "Notify",
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !DailyReminderScheduler.hasNotificationPermission(context)
+                            ) {
+                                requestNotificationPermission("test")
+                            } else {
+                                val sent = DailyReminderScheduler.postReminderNotification(
+                                    context,
+                                    isTest = true,
+                                    soundEnabled = settings.notificationSoundEnabled,
+                                    customSoundUri = settings.customNotificationSoundUri
+                                )
+                                onShowMessage(
+                                    if (sent) "Test notification sent"
+                                    else "Could not post notification — check Android notification settings"
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f).testTag("settings_send_test_notification_sound_row")
                     )
                 }
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                SettingsToggleRow(
-                    icon = Icons.Rounded.NotificationsActive,
-                    title = "Notification Sound",
-                    subtitle = "Play sound for daily SpendWise reminder notifications",
-                    checked = settings.notificationSoundEnabled,
-                    onCheckedChange = { enabled ->
-                        onNotificationSoundToggle(enabled)
-                        if (enabled) soundPlayer?.playPreview(
-                            AppSoundEffect.NOTIFICATION,
-                            settings.customNotificationSoundUri
+            }
+        }
+
+        // Budget Alerts, Transaction Defaults & Mode-Specific Settings (Combined Expandable)
+        val hasBudgetOrAlerts = activeMode.enableBudgets || activeMode.enableLowMoneyAlerts
+        val hasModeSpecific = activeMode.enableInvestments || activeMode.specializedType in listOf(
+            SpecializedModeType.LOAN_TRACKER,
+            SpecializedModeType.BUSINESS,
+            SpecializedModeType.SAVINGS_GOALS,
+            SpecializedModeType.TRIP_TRAVEL,
+            SpecializedModeType.SPLIT_BILL,
+            SpecializedModeType.RENTAL_PROPERTY
+        )
+        if (hasBudgetOrAlerts || activeMode.hasLedgerFeatures || hasModeSpecific) {
+            item(key = "budget_defaults_group") {
+                val thresholdShort = if (settings.lowBalanceThresholdPaise == 0L) "Off"
+                else MoneyFormatter.formatInr(settings.lowBalanceThresholdPaise, trimZeroPaise = true)
+                val summaryParts = buildList {
+                    if (hasBudgetOrAlerts) add("Low $thresholdShort · Warn ${settings.budgetWarningPercent}%")
+                    if (activeMode.hasLedgerFeatures) add("${settings.defaultPaymentMethod.label} · ${settings.defaultTransactionType.label}")
+                    if (activeMode.enableInvestments) add(modeSettings.defaultExchange.label)
+                }.joinToString(" · ")
+
+                ExpandableSettingsCard(
+                    icon = Icons.Rounded.Tune,
+                    title = "Budgets, Alerts & Defaults",
+                    summary = summaryParts.ifBlank { "Mode defaults" },
+                    expanded = expandedSection == "defaults",
+                    onToggle = { toggleSection("defaults") },
+                    headerTestTag = "settings_defaults_expand_row",
+                    badgeText = if (hasModeSpecific) activeMode.name else null
+                ) {
+                    if (hasBudgetOrAlerts) {
+                        SettingsInlineGroupLabel("Budget & Low Money Alerts")
+                        val thresholdText = if (settings.lowBalanceThresholdPaise == 0L) "Off (₹0)"
+                        else MoneyFormatter.formatInr(settings.lowBalanceThresholdPaise, trimZeroPaise = true)
+                        SettingsRow(
+                            icon = Icons.Rounded.WarningAmber,
+                            title = "Low Money Threshold",
+                            subtitle = "Alert at $thresholdText remaining or below",
+                            onClick = { showLowBalanceDialog = true },
+                            testTag = "settings_low_balance_row"
                         )
-                    },
-                    testTag = "settings_notification_sound_switch"
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                CustomSoundRow(
-                    icon = Icons.Rounded.NotificationsActive,
-                    title = "Custom Notification Sound",
-                    customUri = settings.customNotificationSoundUri,
-                    onPreview = {
-                        soundPlayer?.playPreview(AppSoundEffect.NOTIFICATION, settings.customNotificationSoundUri)
-                    },
-                    onClick = { activeSoundPickerSlot = CustomSoundSlot.NOTIFICATION },
-                    testTag = "settings_custom_notification_sound_row",
-                    previewTestTag = "settings_preview_notification_sound_button"
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                SettingsRow(
-                    icon = Icons.Rounded.PlayArrow,
-                    title = "Send Test Notification",
-                    subtitle = "Trigger a sample reminder notification using the selected sound",
-                    onClick = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                            !DailyReminderScheduler.hasNotificationPermission(context)
-                        ) {
-                            requestNotificationPermission("test")
-                        } else {
-                            val sent = DailyReminderScheduler.postReminderNotification(
-                                context,
-                                isTest = true,
-                                soundEnabled = settings.notificationSoundEnabled,
-                                customSoundUri = settings.customNotificationSoundUri
-                            )
-                            onShowMessage(
-                                if (sent) "Test notification sent"
-                                else "Could not post notification — check Android notification settings"
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsRow(
+                            icon = Icons.Rounded.NotificationsActive,
+                            title = "Budget Warning Threshold",
+                            subtitle = "Amber warning at ${settings.budgetWarningPercent}% used",
+                            onClick = { showBudgetAlertPctDialog = true },
+                            testTag = "settings_budget_warning_row"
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.AccountBalanceWallet,
+                            title = "Low & Over-Budget Indicators",
+                            subtitle = "Show warnings on Home, widget & add screen",
+                            checked = settings.warnOnInsufficientBalance,
+                            onCheckedChange = onWarnInsufficientToggle,
+                            testTag = "settings_warn_insufficient_switch"
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Block,
+                            title = "Block Expenses Over Budget",
+                            subtitle = "Prevent saving expenses over remaining budget",
+                            checked = settings.blockInsufficientBalance,
+                            onCheckedChange = onBlockInsufficientToggle,
+                            testTag = "settings_block_insufficient_switch"
+                        )
+                    }
+
+                    if (activeMode.hasLedgerFeatures) {
+                        if (hasBudgetOrAlerts) {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                        SettingsInlineGroupLabel("Transaction Defaults")
+                        SettingsRow(
+                            icon = Icons.Rounded.Payments,
+                            title = "Default Payment Method",
+                            subtitle = settings.defaultPaymentMethod.label,
+                            onClick = { showDefaultPaymentDialog = true },
+                            testTag = "settings_default_payment_row"
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsRow(
+                            icon = Icons.Rounded.SwapVert,
+                            title = "Default Transaction Type",
+                            subtitle = settings.defaultTransactionType.label,
+                            onClick = { showDefaultTypeDialog = true },
+                            testTag = "settings_default_type_row"
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Shield,
+                            title = "Confirm Before Deleting",
+                            subtitle = "Ask before deleting records",
+                            checked = settings.confirmBeforeDelete,
+                            onCheckedChange = onConfirmBeforeDeleteToggle,
+                            testTag = "settings_confirm_delete_switch"
+                        )
+                    }
+
+                    if (activeMode.enableInvestments) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsInlineGroupLabel("Stock Market & Portfolio")
+                        SettingsRow(
+                            icon = Icons.Rounded.ShowChart,
+                            title = "Default Exchange / Asset",
+                            subtitle = modeSettings.defaultExchange.label,
+                            onClick = { showStockExchangeDialog = true },
+                            testTag = "settings_stock_exchange_row"
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsRow(
+                            icon = Icons.Rounded.Percent,
+                            title = "Default Brokerage & Charges",
+                            subtitle = "${String.format(Locale.ENGLISH, "%.2f", modeSettings.defaultBrokeragePercent)}% per trade",
+                            onClick = { showStockBrokerageDialog = true },
+                            testTag = "settings_stock_brokerage_row"
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsRow(
+                            icon = Icons.Rounded.WarningAmber,
+                            title = "Stop-Loss Warning Alert",
+                            subtitle = "Highlight holdings down -${modeSettings.stopLossWarningPercent.toInt()}% or more",
+                            onClick = { showStockStopLossDialog = true },
+                            testTag = "settings_stock_stoploss_row"
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsRow(
+                            icon = Icons.Rounded.AutoGraph,
+                            title = "Target Annual Return Goal",
+                            subtitle = "${modeSettings.targetAnnualReturnPercent.toInt()}% annual ROI goal",
+                            onClick = { showStockTargetReturnDialog = true },
+                            testTag = "settings_stock_target_return_row"
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.AccountBalanceWallet,
+                            title = "Include Unrealized P&L",
+                            subtitle = "Combine live CMP gain/loss with realized exits",
+                            checked = modeSettings.showUnrealizedInTotals,
+                            onCheckedChange = onStockShowUnrealizedChange,
+                            testTag = "settings_stock_unrealized_switch"
+                        )
+                    }
+
+                    when (activeMode.specializedType) {
+                        SpecializedModeType.LOAN_TRACKER -> {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                            SettingsInlineGroupLabel("Loan & EMI Defaults")
+                            SettingsRow(
+                                icon = Icons.Rounded.Percent,
+                                title = "Default Rate & Tenure",
+                                subtitle = "${String.format(Locale.ENGLISH, "%.2f", modeSettings.defaultInterestRatePercent)}% p.a. · ${modeSettings.defaultLoanTenureMonths} months",
+                                onClick = { showLoanDefaultsDialog = true },
+                                testTag = "settings_loan_defaults_row"
                             )
                         }
-                    },
-                    testTag = "settings_send_test_notification_sound_row"
-                )
-            }
-        }
-
-        // Stock Market & Portfolio Settings (shown when investments enabled in active mode)
-        if (activeMode.enableInvestments) {
-            item(key = "stock_settings_group") {
-                SettingsSectionCard(title = "Stock Market & Portfolio (${activeMode.name})") {
-                    SettingsRow(
-                        icon = Icons.Rounded.ShowChart,
-                        title = "Default Exchange / Asset",
-                        subtitle = modeSettings.defaultExchange.label,
-                        onClick = { showStockExchangeDialog = true },
-                        testTag = "settings_stock_exchange_row"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsRow(
-                        icon = Icons.Rounded.Percent,
-                        title = "Default Brokerage & Charges",
-                        subtitle = "${String.format(Locale.ENGLISH, "%.2f", modeSettings.defaultBrokeragePercent)}% per trade",
-                        onClick = { showStockBrokerageDialog = true },
-                        testTag = "settings_stock_brokerage_row"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsRow(
-                        icon = Icons.Rounded.WarningAmber,
-                        title = "Stop-Loss Warning Alert",
-                        subtitle = "Highlight holdings falling by -${modeSettings.stopLossWarningPercent.toInt()}% or more",
-                        onClick = { showStockStopLossDialog = true },
-                        testTag = "settings_stock_stoploss_row"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsRow(
-                        icon = Icons.Rounded.AutoGraph,
-                        title = "Target Annual Return Benchmark",
-                        subtitle = "${modeSettings.targetAnnualReturnPercent.toInt()}% annual ROI goal",
-                        onClick = { showStockTargetReturnDialog = true },
-                        testTag = "settings_stock_target_return_row"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.AccountBalanceWallet,
-                        title = "Include Unrealized P&L in Totals",
-                        subtitle = "Combine live CMP profit/loss with realized exits in portfolio cards",
-                        checked = modeSettings.showUnrealizedInTotals,
-                        onCheckedChange = onStockShowUnrealizedChange,
-                        testTag = "settings_stock_unrealized_switch"
-                    )
-                }
-            }
-        }
-
-        // Specialized Mode-Specific Settings
-        when (activeMode.specializedType) {
-            SpecializedModeType.LOAN_TRACKER -> item(key = "loan_settings_group") {
-                SettingsSectionCard(title = "Loan & EMI Defaults (${activeMode.name})") {
-                    SettingsRow(
-                        icon = Icons.Rounded.Percent,
-                        title = "Default Rate & Tenure",
-                        subtitle = "${String.format(Locale.ENGLISH, "%.2f", modeSettings.defaultInterestRatePercent)}% p.a. · ${modeSettings.defaultLoanTenureMonths} months",
-                        onClick = { showLoanDefaultsDialog = true },
-                        testTag = "settings_loan_defaults_row"
-                    )
-                }
-            }
-            SpecializedModeType.BUSINESS -> item(key = "business_settings_group") {
-                SettingsSectionCard(title = "Business & GST (${activeMode.name})") {
-                    SettingsRow(
-                        icon = Icons.Rounded.ReceiptLong,
-                        title = "Business / Shop Name",
-                        subtitle = modeSettings.businessName.ifBlank { "Tap to set display name" },
-                        onClick = { showBusinessNameDialog = true },
-                        testTag = "settings_business_name_row"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Percent,
-                        title = "Enable GST Calculations",
-                        subtitle = "Show GST slab picker & tax breakdown on entries",
-                        checked = modeSettings.gstEnabled,
-                        onCheckedChange = { onBusinessSettingsChange(null, it, null, null) },
-                        testTag = "settings_gst_enabled_toggle"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.SwapVert,
-                        title = "Default Inter-State (IGST)",
-                        subtitle = "Use IGST instead of splitting equally into CGST + SGST",
-                        checked = modeSettings.gstInterState,
-                        onCheckedChange = { onBusinessSettingsChange(null, null, it, null) },
-                        testTag = "settings_gst_interstate_toggle"
-                    )
-                }
-            }
-            SpecializedModeType.SAVINGS_GOALS -> item(key = "savings_settings_group") {
-                SettingsSectionCard(title = "Savings Goals (${activeMode.name})") {
-                    SettingsRow(
-                        icon = Icons.Rounded.AutoGraph,
-                        title = "Default Expected Return %",
-                        subtitle = "${String.format(Locale.ENGLISH, "%.1f", modeSettings.defaultExpectedReturnPercent)}% p.a. for SIP projection",
-                        onClick = { showSavingsReturnDialog = true },
-                        testTag = "settings_savings_return_row"
-                    )
-                }
-            }
-            SpecializedModeType.TRIP_TRAVEL -> item(key = "trip_settings_group") {
-                SettingsSectionCard(title = "Trip & FX Settings (${activeMode.name})") {
-                    SettingsRow(
-                        icon = Icons.Rounded.Payments,
-                        title = "Budget, Currency & FX Rate",
-                        subtitle = "${MoneyFormatter.formatInr(modeSettings.tripBudgetPaise, trimZeroPaise = true)} · 1 ${modeSettings.tripCurrencyCode} = ₹${modeSettings.tripExchangeRate}",
-                        onClick = { showTripSettingsDialog = true },
-                        testTag = "settings_trip_defaults_row"
-                    )
-                }
-            }
-            SpecializedModeType.SPLIT_BILL -> item(key = "split_settings_group") {
-                SettingsSectionCard(title = "Split Bill Group (${activeMode.name})") {
-                    SettingsRow(
-                        icon = Icons.Rounded.Tune,
-                        title = "Default Group Members",
-                        subtitle = modeSettings.splitDefaultMembers,
-                        onClick = { showSplitMembersDialog = true },
-                        testTag = "settings_split_members_row"
-                    )
-                }
-            }
-            SpecializedModeType.RENTAL_PROPERTY -> item(key = "rental_settings_group") {
-                SettingsSectionCard(title = "Rental ROI Targets (${activeMode.name})") {
-                    SettingsRow(
-                        icon = Icons.Rounded.AutoGraph,
-                        title = "Target Cap Rate & CoC ROI",
-                        subtitle = "Cap ${modeSettings.targetCapRatePercent}% · CoC ${modeSettings.targetCashOnCashPercent}%",
-                        onClick = { showRentalTargetsDialog = true },
-                        testTag = "settings_rental_targets_row"
-                    )
-                }
-            }
-            else -> Unit
-        }
-
-        // Budget & Low Money Alerts (shown when budgets or alerts enabled in active mode)
-        if (activeMode.enableBudgets || activeMode.enableLowMoneyAlerts) {
-            item(key = "money_alerts_group") {
-                SettingsSectionCard(title = "Budget & Low Money Alerts (${activeMode.name})") {
-                    val thresholdText = if (settings.lowBalanceThresholdPaise == 0L) {
-                        "Off (₹0)"
-                    } else {
-                        MoneyFormatter.formatInr(settings.lowBalanceThresholdPaise, trimZeroPaise = true)
+                        SpecializedModeType.BUSINESS -> {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                            SettingsInlineGroupLabel("Business & GST")
+                            SettingsRow(
+                                icon = Icons.Rounded.ReceiptLong,
+                                title = "Business / Shop Name",
+                                subtitle = modeSettings.businessName.ifBlank { "Tap to set display name" },
+                                onClick = { showBusinessNameDialog = true },
+                                testTag = "settings_business_name_row"
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                            SettingsToggleRow(
+                                icon = Icons.Rounded.Percent,
+                                title = "Enable GST Calculations",
+                                subtitle = "Show GST slab picker & tax breakdown",
+                                checked = modeSettings.gstEnabled,
+                                onCheckedChange = { onBusinessSettingsChange(null, it, null, null) },
+                                testTag = "settings_gst_enabled_toggle"
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                            SettingsToggleRow(
+                                icon = Icons.Rounded.SwapVert,
+                                title = "Default Inter-State (IGST)",
+                                subtitle = "Use IGST instead of CGST + SGST",
+                                checked = modeSettings.gstInterState,
+                                onCheckedChange = { onBusinessSettingsChange(null, null, it, null) },
+                                testTag = "settings_gst_interstate_toggle"
+                            )
+                        }
+                        SpecializedModeType.SAVINGS_GOALS -> {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                            SettingsInlineGroupLabel("Savings Goals")
+                            SettingsRow(
+                                icon = Icons.Rounded.AutoGraph,
+                                title = "Default Expected Return %",
+                                subtitle = "${String.format(Locale.ENGLISH, "%.1f", modeSettings.defaultExpectedReturnPercent)}% p.a. for SIP projection",
+                                onClick = { showSavingsReturnDialog = true },
+                                testTag = "settings_savings_return_row"
+                            )
+                        }
+                        SpecializedModeType.TRIP_TRAVEL -> {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                            SettingsInlineGroupLabel("Trip & FX Settings")
+                            SettingsRow(
+                                icon = Icons.Rounded.Payments,
+                                title = "Budget, Currency & FX Rate",
+                                subtitle = "${MoneyFormatter.formatInr(modeSettings.tripBudgetPaise, trimZeroPaise = true)} · 1 ${modeSettings.tripCurrencyCode} = ₹${modeSettings.tripExchangeRate}",
+                                onClick = { showTripSettingsDialog = true },
+                                testTag = "settings_trip_defaults_row"
+                            )
+                        }
+                        SpecializedModeType.SPLIT_BILL -> {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                            SettingsInlineGroupLabel("Split Bill Group")
+                            SettingsRow(
+                                icon = Icons.Rounded.Tune,
+                                title = "Default Group Members",
+                                subtitle = modeSettings.splitDefaultMembers,
+                                onClick = { showSplitMembersDialog = true },
+                                testTag = "settings_split_members_row"
+                            )
+                        }
+                        SpecializedModeType.RENTAL_PROPERTY -> {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                            SettingsInlineGroupLabel("Rental ROI Targets")
+                            SettingsRow(
+                                icon = Icons.Rounded.AutoGraph,
+                                title = "Target Cap Rate & CoC ROI",
+                                subtitle = "Cap ${modeSettings.targetCapRatePercent}% · CoC ${modeSettings.targetCashOnCashPercent}%",
+                                onClick = { showRentalTargetsDialog = true },
+                                testTag = "settings_rental_targets_row"
+                            )
+                        }
+                        else -> Unit
                     }
-                    SettingsRow(
-                        icon = Icons.Rounded.WarningAmber,
-                        title = "Low Money Threshold",
-                        subtitle = "Alert when remaining monthly budget drops to $thresholdText or below",
-                        onClick = { showLowBalanceDialog = true },
-                        testTag = "settings_low_balance_row"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsRow(
-                        icon = Icons.Rounded.NotificationsActive,
-                        title = "Budget Warning Threshold",
-                        subtitle = "Turn budget bar amber at ${settings.budgetWarningPercent}% used",
-                        onClick = { showBudgetAlertPctDialog = true },
-                        testTag = "settings_budget_warning_row"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.AccountBalanceWallet,
-                        title = "Low & Over-Budget Indicators",
-                        subtitle = "Show warnings on Home, widget, and while adding expenses",
-                        checked = settings.warnOnInsufficientBalance,
-                        onCheckedChange = onWarnInsufficientToggle,
-                        testTag = "settings_warn_insufficient_switch"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Block,
-                        title = "Block Expenses Over Budget",
-                        subtitle = "Prevent saving an expense when it exceeds remaining monthly budget",
-                        checked = settings.blockInsufficientBalance,
-                        onCheckedChange = onBlockInsufficientToggle,
-                        testTag = "settings_block_insufficient_switch"
-                    )
                 }
             }
         }
 
-        // Transaction Defaults (shown when ledger features enabled)
-        if (activeMode.hasLedgerFeatures) {
-            item(key = "defaults_group") {
-                SettingsSectionCard(title = "Transaction Defaults (${activeMode.name})") {
-                    SettingsRow(
-                        icon = Icons.Rounded.Payments,
-                        title = "Default Payment Method",
-                        subtitle = settings.defaultPaymentMethod.label,
-                        onClick = { showDefaultPaymentDialog = true },
-                        testTag = "settings_default_payment_row"
+        // Combined Calendar, Widget & Security Card
+        item(key = "preferences_security_group") {
+            SettingsSectionCard(title = "Calendar, Widget & Security") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SettingsQuickTile(
+                        icon = Icons.Rounded.DateRange,
+                        title = "Date Format",
+                        subtitle = settings.dateFormat.example,
+                        onClick = { showDateFormatDialog = true },
+                        testTag = "settings_date_format_row",
+                        modifier = Modifier.weight(1f)
                     )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsRow(
-                        icon = Icons.Rounded.SwapVert,
-                        title = "Default Transaction Type",
-                        subtitle = settings.defaultTransactionType.label,
-                        onClick = { showDefaultTypeDialog = true },
-                        testTag = "settings_default_type_row"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Shield,
-                        title = "Confirm Before Deleting",
-                        subtitle = "Ask for confirmation before deleting records",
-                        checked = settings.confirmBeforeDelete,
-                        onCheckedChange = onConfirmBeforeDeleteToggle,
-                        testTag = "settings_confirm_delete_switch"
-                    )
-                }
-            }
-        }
-
-        // Calendar, Categories & Widget
-        item(key = "preferences_group") {
-            SettingsSectionCard(title = if (activeMode.hasLedgerFeatures) "Calendar, Categories & Widget" else "Calendar & Home Widget") {
-                SettingsRow(
-                    icon = Icons.Rounded.DateRange,
-                    title = "Date Format",
-                    subtitle = "${settings.dateFormat.label} (${settings.dateFormat.example})",
-                    onClick = { showDateFormatDialog = true },
-                    testTag = "settings_date_format_row"
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                SettingsRow(
-                    icon = Icons.Rounded.CalendarMonth,
-                    title = "First Day of Week",
-                    subtitle = settings.firstDayOfWeek.label,
-                    onClick = { showFirstDayDialog = true },
-                    testTag = "settings_first_day_row"
-                )
-                if (activeMode.hasLedgerFeatures) {
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsRow(
-                        icon = Icons.Rounded.Category,
-                        title = "Manage Categories",
-                        subtitle = "Create, edit, or delete expense & income categories",
-                        onClick = onOpenCategories,
-                        testTag = "settings_categories_row"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    val methodSummary = remember(paymentMethods) {
-                        if (paymentMethods.isEmpty()) "UPI, Cash"
-                        else paymentMethods.joinToString(", ") { it.name }
-                    }
-                    SettingsRow(
-                        icon = Icons.Rounded.Payments,
-                        title = "Payment Methods",
-                        subtitle = "$methodSummary · Add custom methods",
-                        onClick = onOpenPaymentMethods,
-                        testTag = "settings_payment_methods_row"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    val bankSummary = remember(banks) {
-                        val enabled = banks.filter { it.isEnabled }
-                        if (enabled.isEmpty()) "ICICI, BoB, SBI"
-                        else enabled.take(4).joinToString(", ") { it.shortCode } +
-                            if (enabled.size > 4) " +${enabled.size - 4}" else ""
-                    }
-                    SettingsRow(
-                        icon = Icons.Rounded.AccountBalance,
-                        title = "Indian Banks & Custom Banks",
-                        subtitle = "$bankSummary · Browse 49+ banks or add your own",
-                        onClick = onOpenBanks,
-                        testTag = "settings_banks_row"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsRow(
-                        icon = Icons.Rounded.DeleteOutline,
-                        title = "Trash / Bin",
-                        subtitle = if (deletedTransactionCount == 0) {
-                            "No deleted transactions"
-                        } else {
-                            "$deletedTransactionCount deleted item${if (deletedTransactionCount == 1) "" else "s"} · Restore or delete permanently"
-                        },
-                        onClick = onOpenTrash,
-                        testTag = "settings_trash_row"
+                    SettingsQuickTile(
+                        icon = Icons.Rounded.CalendarMonth,
+                        title = "Week Starts",
+                        subtitle = settings.firstDayOfWeek.label,
+                        onClick = { showFirstDayDialog = true },
+                        testTag = "settings_first_day_row",
+                        modifier = Modifier.weight(1f)
                     )
                 }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                // Add Home Screen Widget — blurred when already placed on Home, with informative toast on tap
+                // Add Home Screen Widget — blurred when already placed on Home
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1176,49 +1185,27 @@ fun SettingsScreen(
                 ) {
                     val blurredModifier = if (isWidgetOnHome) {
                         val base = Modifier.alpha(0.50f)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            base.blur(1.4.dp)
-                        } else {
-                            base
-                        }
-                    } else {
-                        Modifier
-                    }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) base.blur(1.4.dp) else base
+                    } else Modifier
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(blurredModifier)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Widgets,
-                            contentDescription = null,
-                            tint = semantic.iconAccent
-                        )
+                        Icon(Icons.Rounded.Widgets, contentDescription = null, tint = semantic.iconAccent)
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
+                            Text("Home Screen Widget", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                             Text(
-                                text = "Add Home Screen Widget",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (isWidgetOnHome) {
-                                    "Already active on your home screen · follows your app theme"
-                                } else {
-                                    "Pin themed summary widget matching your active app color & mode"
-                                },
+                                text = if (isWidgetOnHome) "Active on your home screen" else "Pin themed summary widget",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         if (!isWidgetOnHome) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     if (isWidgetOnHome) {
@@ -1241,20 +1228,11 @@ fun SettingsScreen(
                         }
                     }
                 }
-            }
-        }
-
-        // Security group
-        item(key = "security_group") {
-            SettingsSectionCard(title = "Privacy & Security") {
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 SettingsToggleRow(
                     icon = Icons.Rounded.Fingerprint,
                     title = "App Lock",
-                    subtitle = if (canUseBiometricLock) {
-                        "Require fingerprint, face, or device PIN when opening SpendWise"
-                    } else {
-                        "Set up a screen lock in Android Settings to enable App Lock"
-                    },
+                    subtitle = if (canUseBiometricLock) "Fingerprint, face, or device PIN" else "Set up a screen lock in Android Settings first",
                     checked = settings.biometricLockEnabled,
                     onCheckedChange = { wantEnable ->
                         if (wantEnable && !canUseBiometricLock) {
@@ -1268,65 +1246,88 @@ fun SettingsScreen(
             }
         }
 
-        // Export & Backup group
+        // Combined Backup, Export, Maintenance & About
         item(key = "data_group") {
-            SettingsSectionCard(title = "Export & Backup (Device Storage)") {
-                if (activeMode.hasLedgerFeatures) {
-                    SettingsRow(
-                        icon = Icons.Rounded.ReceiptLong,
-                        title = "Export Bill / Statement (PDF)",
-                        subtitle = "Formatted SpendWise bill with app header, totals & itemized list",
-                        onClick = { showPdfBillDialog = true },
-                        testTag = "settings_export_pdf_row"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    SettingsRow(
-                        icon = Icons.Rounded.FileDownload,
-                        title = "Export Transactions to CSV",
-                        subtitle = "UTF-8 Excel & Google Sheets file with plain INR numbers & summary",
-                        onClick = { showCsvRangeDialog = true },
-                        testTag = "settings_export_csv_row"
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                }
-                SettingsRow(
-                    icon = Icons.Rounded.Backup,
-                    title = "Full Backup (JSON)",
-                    subtitle = "Save all transactions, categories, budgets & settings",
-                    onClick = { backupCreateLauncher.launch("spendwise_backup_$dateStamp.json") },
-                    testTag = "settings_full_backup_row"
+            val lastBackup = settings.lastBackupTimestampMillis
+            val lastBackupLabel = if (lastBackup == null) {
+                "Last backup: Never"
+            } else {
+                val days = ChronoUnit.DAYS.between(DateUtils.toLocalDate(lastBackup), LocalDate.now()).coerceAtLeast(0L)
+                val age = if (days == 0L) "today" else "$days day${if (days == 1L) "" else "s"} ago"
+                "Last backup: ${DateUtils.formatDate(lastBackup, settings.dateFormat)} ($age)"
+            }
+            SettingsSectionCard(title = "Backup, Export & Data") {
+                Text(
+                    text = lastBackupLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
                 )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                val retentionSummary = if (settings.dataRetentionMonths <= 0) {
-                    "Keep Forever"
-                } else {
-                    "Last ${settings.dataRetentionMonths} months"
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SettingsQuickTile(
+                        icon = Icons.Rounded.Backup,
+                        title = "Backup JSON",
+                        subtitle = "All data & settings",
+                        onClick = { backupCreateLauncher.launch("spendwise_backup_$dateStamp.json") },
+                        testTag = "settings_full_backup_row",
+                        modifier = Modifier.weight(1f),
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    )
+                    SettingsQuickTile(
+                        icon = Icons.Rounded.Restore,
+                        title = "Restore",
+                        subtitle = "Import JSON file",
+                        onClick = { restoreOpenLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        testTag = "settings_restore_backup_row",
+                        modifier = Modifier.weight(1f)
+                    )
                 }
+                if (activeMode.hasLedgerFeatures) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SettingsQuickTile(
+                            icon = Icons.Rounded.FileDownload,
+                            title = "Export CSV",
+                            subtitle = "Excel / Sheets",
+                            onClick = { showCsvRangeDialog = true },
+                            testTag = "settings_export_csv_row",
+                            modifier = Modifier.weight(1f)
+                        )
+                        SettingsQuickTile(
+                            icon = Icons.Rounded.ReceiptLong,
+                            title = "PDF Bill",
+                            subtitle = "Statement report",
+                            onClick = { showPdfBillDialog = true },
+                            testTag = "settings_export_pdf_row",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                val retentionSummary = if (settings.dataRetentionMonths <= 0) "Keep Forever" else "Last ${settings.dataRetentionMonths} months"
                 SettingsRow(
                     icon = Icons.Rounded.FolderZip,
                     title = "Monthly Archives & Retention",
-                    subtitle = "$retentionSummary · ${monthlyArchiveCount} month file${if (monthlyArchiveCount == 1) "" else "s"} available",
+                    subtitle = "$retentionSummary · $monthlyArchiveCount archive${if (monthlyArchiveCount == 1) "" else "s"}",
                     onClick = onOpenMonthlyArchives,
                     testTag = "settings_monthly_archives_row"
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 SettingsRow(
-                    icon = Icons.Rounded.Restore,
-                    title = "Restore from Backup",
-                    subtitle = "Import and validate a SpendWise JSON backup file",
-                    onClick = { restoreOpenLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                    testTag = "settings_restore_backup_row"
-                )
-            }
-        }
-
-        // Danger Zone & About
-        item(key = "danger_about_group") {
-            SettingsSectionCard(title = "Data Management & About") {
-                SettingsRow(
                     icon = Icons.Rounded.RestartAlt,
                     title = "Reset Settings to Defaults",
-                    subtitle = "Restore default preferences without deleting transactions",
+                    subtitle = "Keeps all transactions intact",
                     onClick = { showResetSettingsConfirm = true },
                     testTag = "settings_reset_prefs_row"
                 )
@@ -1334,7 +1335,7 @@ fun SettingsScreen(
                 SettingsRow(
                     icon = Icons.Rounded.DeleteForever,
                     title = "Delete All Data",
-                    subtitle = "Permanently wipe all transactions, budgets & custom categories",
+                    subtitle = "Permanently wipe all records",
                     iconTint = MaterialTheme.colorScheme.error,
                     titleColor = MaterialTheme.colorScheme.error,
                     onClick = { deleteAllStep = 1 },
@@ -1344,7 +1345,7 @@ fun SettingsScreen(
                 SettingsRow(
                     icon = Icons.Rounded.Info,
                     title = "About SpendWise",
-                    subtitle = "Version, privacy architecture & database summary",
+                    subtitle = "Version, privacy & database summary",
                     onClick = onOpenAbout,
                     testTag = "settings_about_row"
                 )
@@ -2000,17 +2001,37 @@ fun SettingsScreen(
 
     // Restore Confirmation Dialog
     pendingRestoreData?.let { data ->
+        val trashCount = data.transactions.count { it.isDeleted }
+        val lines = buildList {
+            val txLabel = if (trashCount > 0) "${data.transactions.size} transactions ($trashCount in Trash)" else "${data.transactions.size} transactions"
+            add("• $txLabel")
+            add("• ${data.categories.size} categories & ${data.budgets.size} budgets")
+            if (data.isFullSchemaBackup) {
+                add("• ${data.banks.size} banks & ${data.paymentMethods.size} payment methods")
+                add("• ${data.appModes.size} workspace mode${if (data.appModes.size == 1) "" else "s"} & all settings")
+                if (data.stockEntries.isNotEmpty()) add("• ${data.stockEntries.size} investment entries")
+                if (data.loans.isNotEmpty()) add("• ${data.loans.size} loans & ${data.loanPayments.size} payments")
+                if (data.businessEntries.isNotEmpty()) add("• ${data.businessEntries.size} business entries")
+                if (data.modeRecords.isNotEmpty()) add("• ${data.modeRecords.size} mode records")
+            }
+            add("• Created on ${DateUtils.formatDate(data.exportedAtMillis, settings.dateFormat)}")
+        }
+        val warningText = if (data.isFullSchemaBackup) {
+            "Restoring this backup will permanently replace all current data, banks, payment methods, modes, and settings on this phone."
+        } else {
+            "This is an older format backup. Restoring will replace your transactions, categories, budgets, and settings while keeping existing banks, payment methods, and custom modes."
+        }
         AlertDialog(
             onDismissRequest = { pendingRestoreData = null },
             title = { Text("Replace existing data?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Restoring this backup will permanently replace all current transactions, categories, and budgets on this phone.",
+                        text = warningText,
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
-                        text = "Backup contains:\n• ${data.transactions.size} transactions\n• ${data.categories.size} categories\n• ${data.budgets.size} budgets\n• Created on ${DateUtils.formatDate(data.exportedAtMillis, settings.dateFormat)}",
+                        text = "Backup contains:\n${lines.joinToString("\n")}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2451,7 +2472,7 @@ private fun ActionSoundTestPill(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 12.dp),
+                .padding(horizontal = 6.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -2459,12 +2480,12 @@ private fun ActionSoundTestPill(
                 imageVector = Icons.Rounded.PlayArrow,
                 contentDescription = "Test $label sound",
                 tint = semantic.iconAccent,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(14.dp)
             )
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(3.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1
