@@ -549,6 +549,9 @@ fun SpendWiseRootApp(
                                     },
                                     onReferenceDateChange = viewModel::setActiveReferenceDate,
                                     onResetReferenceDate = viewModel::resetActiveReferenceDate,
+                                    onConfirmSurplusCarryover = viewModel::confirmSurplusCarryover,
+                                    onConfirmDeficitCarryover = viewModel::confirmDeficitCarryover,
+                                    onSkipCarryover = viewModel::skipCarryover,
                                     bottomContentPadding = tabBottomContentPadding
                                 )
                             }

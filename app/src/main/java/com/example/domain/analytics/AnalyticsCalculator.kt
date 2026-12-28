@@ -253,17 +253,19 @@ object AnalyticsCalculator {
         type: TransactionType = TransactionType.EXPENSE
     ): List<CategorySpendSummary> {
         val filtered = transactions.filter { it.type == type }
+        val total = filtered.sumOf { it.amountPaise }
+        if (total <= 0L) return emptyList()
+
         val grouped = filtered.groupBy { it.categoryId }
             .mapNotNull { (catId, txs) ->
                 val cat = categoriesById[catId] ?: return@mapNotNull null
                 Triple(cat, txs.sumOf { it.amountPaise }, txs.size)
             }
-        val matchedTotal = grouped.sumOf { it.second }
-        if (matchedTotal <= 0L) return emptyList()
+        if (grouped.isEmpty()) return emptyList()
 
         return grouped
             .map { (cat, sum, count) ->
-                val pct = (sum.toDouble() / matchedTotal.toDouble()) * 100.0
+                val pct = (sum.toDouble() / total.toDouble()) * 100.0
                 CategorySpendSummary(
                     category = cat,
                     totalPaise = sum,

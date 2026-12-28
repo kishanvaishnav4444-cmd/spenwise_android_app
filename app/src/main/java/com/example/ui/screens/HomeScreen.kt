@@ -98,6 +98,7 @@ import com.example.ui.components.TransactionRowItem
 import com.example.ui.theme.SpendWiseTextStyles
 import com.example.ui.theme.SpendWiseThemeExtras
 import com.example.ui.viewmodel.HomeUiState
+import com.example.ui.viewmodel.MonthCarryoverPrompt
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -117,6 +118,9 @@ fun HomeScreen(
     onCategoryDrilldown: (Long, Long, Long) -> Unit,
     onReferenceDateChange: (LocalDate) -> Unit = {},
     onResetReferenceDate: () -> Unit = {},
+    onConfirmSurplusCarryover: (MonthCarryoverPrompt) -> Unit = {},
+    onConfirmDeficitCarryover: (MonthCarryoverPrompt) -> Unit = {},
+    onSkipCarryover: (MonthCarryoverPrompt) -> Unit = {},
     bottomContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
@@ -130,6 +134,7 @@ fun HomeScreen(
     var detailPayload by remember { mutableStateOf<MetricDetailPayload?>(null) }
     var visibleRecentCount by remember { mutableIntStateOf(6) }
     var showDatePickerDialog by remember { mutableStateOf(false) }
+    var pendingCarryoverAction by remember { mutableStateOf<Pair<MonthCarryoverPrompt, Boolean>?>(null) }
 
     fun fmtHome(paise: Long, plus: Boolean = false): String =
         MoneyFormatter.formatInr(paise, showPlusSign = plus, trimZeroPaise = trimDecimals)
@@ -264,6 +269,17 @@ fun HomeScreen(
             }
         }
 
+        state.carryoverPrompt?.let { prompt ->
+            item(key = "month_carryover_banner") {
+                MonthCarryoverBannerCard(
+                    prompt = prompt,
+                    trimDecimals = trimDecimals,
+                    onApplyClick = { pendingCarryoverAction = prompt to true },
+                    onSkipClick = { pendingCarryoverAction = prompt to false }
+                )
+            }
+        }
+
         if (analytics != null) {
             item(key = "hero_summary") {
                 HeroSummaryCard(
@@ -299,48 +315,12 @@ fun HomeScreen(
                         )
                     },
                     onIncomeClick = {
-                        val incomeTxs = state.recentTransactions.filter { it.type == TransactionType.INCOME }
-                        detailPayload = MetricDetailPayload(
-                            title = "Month Income ($periodLabel)",
-                            highlightValue = fmtHome(analytics.totals.incomePaise, plus = true),
-                            subtitle = "Total income recorded this month",
-                            highlightColor = semantic.income,
-                            rows = if (incomeTxs.isEmpty()) {
-                                listOf(DetailBreakdownRow("View all transactions", "Open Ledger", onClick = onSeeAllTransactions))
-                            } else {
-                                incomeTxs.map { tx ->
-                                    DetailBreakdownRow(
-                                        label = tx.displayTitle.ifBlank { state.categoriesById[tx.categoryId]?.name ?: "Income" },
-                                        value = fmtHome(tx.amountPaise, plus = true),
-                                        subtitle = DateUtils.formatDate(tx.timestampMillis, state.settings.dateFormat),
-                                        valueColor = semantic.income,
-                                        onClick = { onTransactionClick(tx.id) }
-                                    )
-                                }
-                            }
-                        )
+                        val range = analytics.periodRange
+                        onTypeDrilldown(TransactionType.INCOME, range.startMillis, range.endExclusiveMillis)
                     },
                     onExpenseClick = {
-                        val expTxs = state.recentTransactions.filter { it.type == TransactionType.EXPENSE }
-                        detailPayload = MetricDetailPayload(
-                            title = "Month Expenses ($periodLabel)",
-                            highlightValue = fmtHome(analytics.totals.expensePaise),
-                            subtitle = "${analytics.expenseTransactionCount} expense${if (analytics.expenseTransactionCount == 1) "" else "s"} this month",
-                            highlightColor = semantic.expense,
-                            rows = if (expTxs.isEmpty()) {
-                                listOf(DetailBreakdownRow("View all transactions", "Open Ledger", onClick = onSeeAllTransactions))
-                            } else {
-                                expTxs.map { tx ->
-                                    DetailBreakdownRow(
-                                        label = tx.displayTitle.ifBlank { state.categoriesById[tx.categoryId]?.name ?: "Expense" },
-                                        value = fmtHome(tx.amountPaise),
-                                        subtitle = DateUtils.formatDate(tx.timestampMillis, state.settings.dateFormat),
-                                        valueColor = semantic.expense,
-                                        onClick = { onTransactionClick(tx.id) }
-                                    )
-                                }
-                            }
-                        )
+                        val range = analytics.periodRange
+                        onTypeDrilldown(TransactionType.EXPENSE, range.startMillis, range.endExclusiveMillis)
                     },
                     onTodayClick = {
                         val dayStart = DateUtils.startOfDayMillis(activeDate)
@@ -366,162 +346,6 @@ fun HomeScreen(
                         )
                     }
                 )
-            }
-        }
-
-        // Prominent clickable Total Expenses & Total Income quick filter cards
-        if (analytics != null) {
-            item(key = "home_income_expense_totals") {
-                val range = analytics.periodRange
-                val incomeCount = state.recentTransactions.count {
-                    it.type == TransactionType.INCOME &&
-                        it.timestampMillis >= range.startMillis &&
-                        it.timestampMillis < range.endExclusiveMillis
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = semantic.expenseContainer.copy(alpha = 0.72f),
-                        border = BorderStroke(1.dp, semantic.expense.copy(alpha = 0.28f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable {
-                                onTypeDrilldown(TransactionType.EXPENSE, range.startMillis, range.endExclusiveMillis)
-                            }
-                            .testTag("home_total_expenses_card")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(semantic.expense.copy(alpha = 0.16f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ArrowUpward,
-                                            contentDescription = "Total Expenses",
-                                            tint = semantic.expense,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = "Total Expenses",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Rounded.ChevronRight,
-                                    contentDescription = "View expenses",
-                                    tint = semantic.expense,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Text(
-                                text = MoneyFormatter.formatInr(analytics.totals.expensePaise, trimZeroPaise = trimDecimals),
-                                style = SpendWiseTextStyles.AmountCard,
-                                color = semantic.expense,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${analytics.expenseTransactionCount} transaction${if (analytics.expenseTransactionCount == 1) "" else "s"} · Tap to filter",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = semantic.incomeContainer.copy(alpha = 0.72f),
-                        border = BorderStroke(1.dp, semantic.income.copy(alpha = 0.28f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable {
-                                onTypeDrilldown(TransactionType.INCOME, range.startMillis, range.endExclusiveMillis)
-                            }
-                            .testTag("home_total_income_card")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(semantic.income.copy(alpha = 0.16f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ArrowDownward,
-                                            contentDescription = "Total Income",
-                                            tint = semantic.income,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = "Total Income",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Rounded.ChevronRight,
-                                    contentDescription = "View income",
-                                    tint = semantic.income,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Text(
-                                text = MoneyFormatter.formatInr(analytics.totals.incomePaise, trimZeroPaise = trimDecimals),
-                                style = SpendWiseTextStyles.AmountCard,
-                                color = semantic.income,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (incomeCount > 0) "$incomeCount recent · Tap to filter" else "Tap to view income",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
             }
         }
 
@@ -760,6 +584,79 @@ fun HomeScreen(
     }
 
     detailPayload?.let { MetricDetailBottomSheet(payload = it, onDismiss = { detailPayload = null }) }
+
+    pendingCarryoverAction?.let { (prompt, isApply) ->
+        val prevLabel = DateUtils.formatMonthYear(prompt.previousMonth)
+        val targetLabel = DateUtils.formatMonthYear(prompt.targetMonth)
+        val absAmountStr = MoneyFormatter.formatInr(abs(prompt.balancePaise), trimZeroPaise = trimDecimals)
+        val deficitExceedsBudget = prompt.isDeficit &&
+            prompt.targetMonthOverallBudgetPaise != null &&
+            abs(prompt.balancePaise) > prompt.targetMonthOverallBudgetPaise
+        val missingTargetBudget = prompt.isDeficit && prompt.targetMonthOverallBudgetPaise == null
+
+        val dialogTitle = when {
+            !isApply -> "Skip $prevLabel Carryover?"
+            prompt.isSurplus -> "Add Previous Month Saving?"
+            missingTargetBudget -> "Set $targetLabel Budget First"
+            else -> "Deduct Deficit from Budget?"
+        }
+        val dialogBody = when {
+            !isApply -> "Any remaining balance or deficit ($absAmountStr) from $prevLabel will not be carried over to $targetLabel.\n\nNote: This action cannot be reverted."
+            prompt.isSurplus -> "This will record $absAmountStr as an Income transaction titled \"Previous Month Saving\" in $targetLabel.\n\nNote: This action cannot be reverted."
+            missingTargetBudget -> "$targetLabel does not have a monthly budget set yet. Please set a budget in Budgets first, or skip this carryover."
+            deficitExceedsBudget -> "This will deduct $absAmountStr from your $targetLabel monthly budget (${MoneyFormatter.formatInr(prompt.targetMonthOverallBudgetPaise!!, trimZeroPaise = trimDecimals)}), reducing it to ₹0.\n\nNote: This action cannot be reverted."
+            else -> {
+                val afterBudget = (prompt.targetMonthOverallBudgetPaise ?: 0L) - abs(prompt.balancePaise)
+                "This will deduct $absAmountStr from your $targetLabel monthly budget, changing it from ${MoneyFormatter.formatInr(prompt.targetMonthOverallBudgetPaise ?: 0L, trimZeroPaise = trimDecimals)} to ${MoneyFormatter.formatInr(afterBudget, trimZeroPaise = trimDecimals)}.\n\nNote: This action cannot be reverted."
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { pendingCarryoverAction = null },
+            title = { Text(dialogTitle) },
+            text = { Text(dialogBody) },
+            confirmButton = {
+                if (isApply && missingTargetBudget) {
+                    TextButton(
+                        onClick = {
+                            pendingCarryoverAction = null
+                            onOpenBudgets()
+                        }
+                    ) {
+                        Text("Open Budgets")
+                    }
+                } else {
+                    TextButton(
+                        onClick = {
+                            pendingCarryoverAction = null
+                            when {
+                                !isApply -> onSkipCarryover(prompt)
+                                prompt.isSurplus -> onConfirmSurplusCarryover(prompt)
+                                else -> onConfirmDeficitCarryover(prompt)
+                            }
+                        },
+                        modifier = Modifier.testTag("carryover_confirm_button")
+                    ) {
+                        Text(
+                            text = when {
+                                !isApply -> "Yes, Skip"
+                                prompt.isSurplus -> "Yes, Add Saving"
+                                else -> "Yes, Deduct"
+                            },
+                            color = if (prompt.isDeficit && isApply) semantic.expense else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingCarryoverAction = null },
+                    modifier = Modifier.testTag("carryover_cancel_button")
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     if (showDatePickerDialog) {
         val pickerState = rememberDatePickerState(
@@ -1500,6 +1397,102 @@ private fun HeroSummaryCard(
                             color = Color.White
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthCarryoverBannerCard(
+    prompt: MonthCarryoverPrompt,
+    trimDecimals: Boolean,
+    onApplyClick: () -> Unit,
+    onSkipClick: () -> Unit
+) {
+    val semantic = SpendWiseThemeExtras.colors
+    val prevLabel = DateUtils.formatMonthYear(prompt.previousMonth)
+    val targetLabel = DateUtils.formatMonthYear(prompt.targetMonth)
+    val amountText = MoneyFormatter.formatInr(abs(prompt.balancePaise), trimZeroPaise = trimDecimals)
+    val accent = if (prompt.isSurplus) semantic.income else semantic.expense
+    val container = if (prompt.isSurplus) semantic.incomeContainer else semantic.expenseContainer
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = container.copy(alpha = 0.85f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("month_carryover_banner")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (prompt.isSurplus) {
+                            Icons.AutoMirrored.Rounded.TrendingUp
+                        } else {
+                            Icons.AutoMirrored.Rounded.TrendingDown
+                        },
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (prompt.isSurplus) {
+                            "$prevLabel Saving: $amountText"
+                        } else {
+                            "$prevLabel Deficit: -$amountText"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (prompt.isSurplus) {
+                            "Add remaining balance to $targetLabel as \"Previous Month Saving\" income?"
+                        } else {
+                            "Deduct this overspend directly from your $targetLabel monthly budget?"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = onSkipClick,
+                    modifier = Modifier.testTag("carryover_skip_button")
+                ) {
+                    Text("Skip")
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                FilledTonalButton(
+                    onClick = onApplyClick,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("carryover_apply_button")
+                ) {
+                    Text(if (prompt.isSurplus) "Add to Budget" else "Deduct from Budget")
                 }
             }
         }

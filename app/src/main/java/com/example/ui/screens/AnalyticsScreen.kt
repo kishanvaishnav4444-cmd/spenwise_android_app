@@ -824,43 +824,61 @@ fun AnalyticsScreen(
                             )
                         }
                         state.periodType == PeriodType.MONTH && monthlyBudget != null -> {
-                            val effectiveBudget = (monthlyBudget + snapshot.totals.incomePaise).coerceAtLeast(1L)
-                            val usedPct = (snapshot.totals.expensePaise.toDouble() / effectiveBudget.toDouble()) * 100.0
-                            val remaining = (monthlyBudget + snapshot.totals.incomePaise) - snapshot.totals.expensePaise
+                            val rawEffective = monthlyBudget + snapshot.totals.incomePaise
+                            val remaining = rawEffective - snapshot.totals.expensePaise
+                            val usedPct = if (rawEffective > 0L) {
+                                (snapshot.totals.expensePaise.toDouble() / rawEffective.toDouble()) * 100.0
+                            } else {
+                                null
+                            }
+                            val displayValue = when {
+                                usedPct != null -> AnalyticsCalculator.roundPercentOneDecimal(usedPct)
+                                snapshot.totals.expensePaise > 0L -> "Over"
+                                else -> "0%"
+                            }
                             InsightMetricCard(
                                 icon = Icons.Rounded.AccountBalanceWallet,
                                 title = "Budget Used",
-                                value = AnalyticsCalculator.roundPercentOneDecimal(usedPct),
+                                value = displayValue,
                                 detail = if (remaining >= 0L) {
                                     "${MoneyFormatter.formatInr(remaining, trimZeroPaise = true)} left"
                                 } else {
                                     "Over by ${MoneyFormatter.formatInr(abs(remaining), trimZeroPaise = true)}"
                                 },
                                 valueColor = when {
-                                    usedPct > 100.0 -> semantic.expense
-                                    usedPct >= 80.0 -> semantic.warning
+                                    remaining < 0L || (usedPct ?: 0.0) > 100.0 -> semantic.expense
+                                    (usedPct ?: 0.0) >= 80.0 -> semantic.warning
                                     else -> semantic.income
                                 },
                                 modifier = Modifier.weight(1f)
                             )
                         }
                         state.periodType == PeriodType.YEAR && annualBudget != null -> {
-                            val effectiveBudget = (annualBudget + snapshot.totals.incomePaise).coerceAtLeast(1L)
-                            val usedPct = (snapshot.totals.expensePaise.toDouble() / effectiveBudget.toDouble()) * 100.0
-                            val remaining = (annualBudget + snapshot.totals.incomePaise) - snapshot.totals.expensePaise
+                            val rawEffective = annualBudget + snapshot.totals.incomePaise
+                            val remaining = rawEffective - snapshot.totals.expensePaise
+                            val usedPct = if (rawEffective > 0L) {
+                                (snapshot.totals.expensePaise.toDouble() / rawEffective.toDouble()) * 100.0
+                            } else {
+                                null
+                            }
+                            val displayValue = when {
+                                usedPct != null -> AnalyticsCalculator.roundPercentOneDecimal(usedPct)
+                                snapshot.totals.expensePaise > 0L -> "Over"
+                                else -> "0%"
+                            }
                             val moSuffix = if (snapshot.budgetedMonthsInYear > 0) " (${snapshot.budgetedMonthsInYear}m)" else ""
                             InsightMetricCard(
                                 icon = Icons.Rounded.AccountBalanceWallet,
                                 title = "Year Budget Used",
-                                value = AnalyticsCalculator.roundPercentOneDecimal(usedPct),
+                                value = displayValue,
                                 detail = if (remaining >= 0L) {
                                     "${MoneyFormatter.formatInr(remaining, trimZeroPaise = true)} left$moSuffix"
                                 } else {
                                     "Over ${MoneyFormatter.formatInr(abs(remaining), trimZeroPaise = true)}$moSuffix"
                                 },
                                 valueColor = when {
-                                    usedPct > 100.0 -> semantic.expense
-                                    usedPct >= 80.0 -> semantic.warning
+                                    remaining < 0L || (usedPct ?: 0.0) > 100.0 -> semantic.expense
+                                    (usedPct ?: 0.0) >= 80.0 -> semantic.warning
                                     else -> semantic.income
                                 },
                                 modifier = Modifier.weight(1f)

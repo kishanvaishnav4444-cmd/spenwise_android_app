@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppModeIds
 import com.example.domain.model.AppSettings
@@ -65,6 +66,18 @@ class SettingsDataStore(private val context: Context) {
         val CUSTOM_EXPENSE_SOUND_URI = stringPreferencesKey("custom_expense_sound_uri")
         val CUSTOM_INCOME_SOUND_URI = stringPreferencesKey("custom_income_sound_uri")
         val CUSTOM_NOTIFICATION_SOUND_URI = stringPreferencesKey("custom_notification_sound_uri")
+        val HANDLED_CARRYOVER_MONTHS = stringSetPreferencesKey("handled_carryover_months")
+    }
+
+    val handledCarryoverMonthsFlow: Flow<Set<String>> = context.spendWiseDataStore.data.map { prefs ->
+        prefs[Keys.HANDLED_CARRYOVER_MONTHS] ?: emptySet()
+    }
+
+    suspend fun markCarryoverMonthHandled(modeScopedKey: String) {
+        context.spendWiseDataStore.edit { prefs ->
+            val current = prefs[Keys.HANDLED_CARRYOVER_MONTHS] ?: emptySet()
+            prefs[Keys.HANDLED_CARRYOVER_MONTHS] = current + modeScopedKey
+        }
     }
 
     val storageTreeUriFlow: Flow<String?> = context.spendWiseDataStore.data.map { prefs ->
@@ -332,12 +345,16 @@ class SettingsDataStore(private val context: Context) {
         context.spendWiseDataStore.edit { prefs ->
             val lastBackup = prefs[Keys.LAST_BACKUP_MILLIS]
             val storageUri = prefs[Keys.STORAGE_TREE_URI]
+            val handledCarryover = prefs[Keys.HANDLED_CARRYOVER_MONTHS]
             prefs.clear()
             if (lastBackup != null) {
                 prefs[Keys.LAST_BACKUP_MILLIS] = lastBackup
             }
             if (storageUri != null) {
                 prefs[Keys.STORAGE_TREE_URI] = storageUri
+            }
+            if (!handledCarryover.isNullOrEmpty()) {
+                prefs[Keys.HANDLED_CARRYOVER_MONTHS] = handledCarryover
             }
         }
     }

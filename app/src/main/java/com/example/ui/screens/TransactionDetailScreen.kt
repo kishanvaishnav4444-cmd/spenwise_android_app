@@ -118,23 +118,6 @@ fun TransactionDetailScreen(
                     IconButton(onClick = onBack, modifier = Modifier.testTag("detail_back_button")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                     }
-                },
-                actions = {
-                    if (transaction != null) {
-                        IconButton(
-                            onClick = {
-                                val stamp = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
-                                receiptPdfLauncher.launch("spendwise_receipt_${transaction.id}_$stamp.pdf")
-                            },
-                            modifier = Modifier.testTag("detail_pdf_icon_button")
-                        ) {
-                            Icon(
-                                Icons.Rounded.ReceiptLong,
-                                contentDescription = "Export receipt PDF",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
                 }
             )
         }

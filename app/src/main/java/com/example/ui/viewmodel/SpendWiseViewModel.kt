@@ -64,6 +64,7 @@ import com.example.domain.model.TransactionFilter
 import com.example.domain.model.TransactionSortOption
 import com.example.domain.model.TransactionType
 import com.example.domain.util.DateUtils
+import com.example.domain.util.MoneyFormatter
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -116,6 +117,16 @@ private data class StockUiFilter(
     val actionFilter: StockAction? = null
 )
 
+data class MonthCarryoverPrompt(
+    val previousMonth: YearMonth,
+    val targetMonth: YearMonth,
+    val balancePaise: Long,
+    val targetMonthOverallBudgetPaise: Long?
+) {
+    val isSurplus: Boolean get() = balancePaise > 0L
+    val isDeficit: Boolean get() = balancePaise < 0L
+}
+
 data class HomeUiState(
     val activeMode: AppModeEntity = AppModeEntity.defaultPersonal(),
     val referenceDate: LocalDate = LocalDate.now(),
@@ -129,6 +140,7 @@ data class HomeUiState(
     val categoriesById: Map<Long, CategoryEntity> = emptyMap(),
     val totalTransactionCount: Int = 0,
     val stockSummary: StockPortfolioSnapshot? = null,
+    val carryoverPrompt: MonthCarryoverPrompt? = null,
     val settings: AppSettings = AppSettings()
 )
 
@@ -347,13 +359,20 @@ class SpendWiseViewModel(
         HomeLedgerBundle(allTxs, allCats, allBudgets, appSettings)
     }
 
+    private val homeDateAndCarryover = combine(
+        _activeReferenceDate,
+        repository.handledCarryoverMonthsFlow
+    ) { refDate, handledKeys -> refDate to handledKeys }
+
     val homeState: StateFlow<HomeUiState> = combine(
         homeLedgerInputs,
         activeMode,
         activeModeSettings,
         stockEntries,
-        _activeReferenceDate
-    ) { bundle, mode, modePrefs, stocks, refDate ->
+        homeDateAndCarryover
+    ) { bundle, mode, modePrefs, stocks, dateAndHandled ->
+        val refDate = dateAndHandled.first
+        val handledCarryoverKeys = dateAndHandled.second
         val allTxs = bundle.transactions
         val allCats = bundle.categories
         val allBudgets = bundle.budgets
@@ -430,6 +449,52 @@ class SpendWiseViewModel(
             selectedMonthTxs.take(30)
         }
 
+        val currentRealYm = YearMonth.from(realToday)
+        val prevYm = currentRealYm.minusMonths(1)
+        val carryoverKey = "${mode.id}_${prevYm}"
+        val carryoverPrompt = if (
+            isCurrentMonth &&
+            mode.enableBudgets &&
+            carryoverKey !in handledCarryoverKeys
+        ) {
+            val prevRange = DateUtils.getPeriodRange(PeriodType.MONTH, prevYm.atDay(1), appSettings.firstDayOfWeek, zone)
+            val prevTxs = allTxs.filter {
+                it.timestampMillis >= prevRange.startMillis && it.timestampMillis < prevRange.endExclusiveMillis
+            }
+            val prevOverallBudget = allBudgets.firstOrNull {
+                it.year == prevYm.year &&
+                    it.month == prevYm.monthValue &&
+                    it.categoryId == BudgetEntity.OVERALL_CATEGORY_ID
+            }?.limitPaise
+            if (prevTxs.isNotEmpty() || prevOverallBudget != null) {
+                val prevHealth = AnalyticsCalculator.calculateBalanceHealth(
+                    monthTransactions = prevTxs,
+                    lowBalanceThresholdPaise = appSettings.lowBalanceThresholdPaise,
+                    overallMonthlyBudgetPaise = prevOverallBudget
+                )
+                val closing = prevHealth.availableBalancePaise
+                if (closing != 0L) {
+                    val targetBudget = allBudgets.firstOrNull {
+                        it.year == currentRealYm.year &&
+                            it.month == currentRealYm.monthValue &&
+                            it.categoryId == BudgetEntity.OVERALL_CATEGORY_ID
+                    }?.limitPaise
+                    MonthCarryoverPrompt(
+                        previousMonth = prevYm,
+                        targetMonth = currentRealYm,
+                        balancePaise = closing,
+                        targetMonthOverallBudgetPaise = targetBudget
+                    )
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+
         HomeUiState(
             activeMode = mode,
             referenceDate = refDate,
@@ -443,6 +508,7 @@ class SpendWiseViewModel(
             categoriesById = catsById,
             totalTransactionCount = allTxs.size,
             stockSummary = stockSummary,
+            carryoverPrompt = carryoverPrompt,
             settings = appSettings
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
@@ -1294,6 +1360,64 @@ class SpendWiseViewModel(
             } else {
                 _uiEvents.emit(UiEvent.ShowSnackbar("No budgets found in last month", tone = ToastTone.INFO))
             }
+        }
+    }
+
+    fun confirmSurplusCarryover(prompt: MonthCarryoverPrompt) {
+        viewModelScope.launch {
+            if (prompt.balancePaise <= 0L) return@launch
+            repository.applySurplusCarryover(
+                previousMonth = prompt.previousMonth,
+                targetMonth = prompt.targetMonth,
+                amountPaise = prompt.balancePaise
+            )
+            _uiEvents.emit(UiEvent.PlaySound(AppSoundEffect.INCOME_CREDIT))
+            _uiEvents.emit(
+                UiEvent.ShowSnackbar(
+                    "Added ${MoneyFormatter.formatInr(prompt.balancePaise, trimZeroPaise = true)} as Previous Month Saving",
+                    tone = ToastTone.SUCCESS
+                )
+            )
+        }
+    }
+
+    fun confirmDeficitCarryover(prompt: MonthCarryoverPrompt) {
+        viewModelScope.launch {
+            val deficit = kotlin.math.abs(prompt.balancePaise)
+            if (deficit <= 0L) return@launch
+            val applied = repository.applyDeficitCarryover(
+                previousMonth = prompt.previousMonth,
+                targetMonth = prompt.targetMonth,
+                deficitPaise = deficit
+            )
+            if (applied) {
+                _uiEvents.emit(UiEvent.PlaySound(AppSoundEffect.BUDGET_WARNING))
+                _uiEvents.emit(
+                    UiEvent.ShowSnackbar(
+                        "Deducted ${MoneyFormatter.formatInr(deficit, trimZeroPaise = true)} from ${DateUtils.formatMonthYear(prompt.targetMonth)} budget",
+                        tone = ToastTone.WARNING
+                    )
+                )
+            } else {
+                _uiEvents.emit(
+                    UiEvent.ShowSnackbar(
+                        "Set a monthly budget for ${DateUtils.formatMonthYear(prompt.targetMonth)} first, or skip carryover",
+                        tone = ToastTone.WARNING
+                    )
+                )
+            }
+        }
+    }
+
+    fun skipCarryover(prompt: MonthCarryoverPrompt) {
+        viewModelScope.launch {
+            repository.markCarryoverHandled(prompt.previousMonth)
+            _uiEvents.emit(
+                UiEvent.ShowSnackbar(
+                    "Skipped carryover from ${DateUtils.formatMonthYear(prompt.previousMonth)}",
+                    tone = ToastTone.INFO
+                )
+            )
         }
     }
 

@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Pin
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
@@ -790,6 +791,34 @@ fun SettingsScreen(
                     },
                     testTag = "settings_action_sounds_switch"
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ActionSoundTestPill(
+                        label = "Save",
+                        onClick = { soundPlayer?.playPreview(AppSoundEffect.ACTION_SAVE) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_test_sound_save")
+                    )
+                    ActionSoundTestPill(
+                        label = "Delete",
+                        onClick = { soundPlayer?.playPreview(AppSoundEffect.DELETE) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_test_sound_delete")
+                    )
+                    ActionSoundTestPill(
+                        label = "Alert",
+                        onClick = { soundPlayer?.playPreview(AppSoundEffect.BUDGET_WARNING) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_test_sound_warning")
+                    )
+                }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 SettingsToggleRow(
                     icon = Icons.Rounded.NotificationsActive,
@@ -816,6 +845,31 @@ fun SettingsScreen(
                     onClick = { activeSoundPickerSlot = CustomSoundSlot.NOTIFICATION },
                     testTag = "settings_custom_notification_sound_row",
                     previewTestTag = "settings_preview_notification_sound_button"
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsRow(
+                    icon = Icons.Rounded.PlayArrow,
+                    title = "Send Test Notification",
+                    subtitle = "Trigger a sample reminder notification using the selected sound",
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            !DailyReminderScheduler.hasNotificationPermission(context)
+                        ) {
+                            requestNotificationPermission("test")
+                        } else {
+                            val sent = DailyReminderScheduler.postReminderNotification(
+                                context,
+                                isTest = true,
+                                soundEnabled = settings.notificationSoundEnabled,
+                                customSoundUri = settings.customNotificationSoundUri
+                            )
+                            onShowMessage(
+                                if (sent) "Test notification sent"
+                                else "Could not post notification — check Android notification settings"
+                            )
+                        }
+                    },
+                    testTag = "settings_send_test_notification_sound_row"
                 )
             }
         }
@@ -2377,5 +2431,44 @@ private fun CsvExportRangeDialog(
             },
             dismissButton = { TextButton(onClick = { pickingEnd = false }) { Text("Cancel") } }
         ) { DatePicker(state = state) }
+    }
+}
+
+@Composable
+private fun ActionSoundTestPill(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val semantic = SpendWiseThemeExtras.colors
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = "Test $label sound",
+                tint = semantic.iconAccent,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+        }
     }
 }

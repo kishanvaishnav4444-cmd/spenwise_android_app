@@ -1,12 +1,15 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.animation.AnimatedVisibility
@@ -69,7 +72,6 @@ import com.example.ui.navigation.SpendWiseRootApp
 import com.example.ui.security.AppLockScreen
 import com.example.ui.security.AppPermissionsHelper
 import com.example.ui.security.BiometricHelper
-import com.example.ui.security.RequiredPermissionsScreen
 import com.example.ui.theme.SpendWiseTheme
 import com.example.ui.theme.SpendWiseThemeExtras
 import com.example.ui.viewmodel.SpendWiseViewModel
@@ -119,20 +121,18 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             val loadedSettings by viewModel.loadedSettings.collectAsStateWithLifecycle()
-            val storageTreeUri by viewModel.storageTreeUri.collectAsStateWithLifecycle()
-            val storageUriLoaded by viewModel.storageTreeUriLoaded.collectAsStateWithLifecycle()
             val pendingRoute by pendingDestination.collectAsStateWithLifecycle()
             var isUnlocked by rememberSaveable { mutableStateOf(false) }
             var lockError by rememberSaveable { mutableStateOf<String?>(null) }
             var splashFinished by rememberSaveable { mutableStateOf(false) }
-            var folderAccessGranted by remember(storageTreeUri, storageUriLoaded) {
-                mutableStateOf(
-                    storageUriLoaded && AppPermissionsHelper.hasFolderAccess(this@MainActivity, storageTreeUri)
-                )
-            }
+            var notificationPromptAttempted by rememberSaveable { mutableStateOf(false) }
+
+            val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { /* Optional permission — never blocks app usage */ }
 
             val activeSettings = loadedSettings
-            val startupReady = activeSettings != null && storageUriLoaded
+            val startupReady = activeSettings != null
 
             LaunchedEffect(activeSettings) {
                 if (activeSettings != null && activeSettings.dailyReminderEnabled) {
@@ -159,9 +159,20 @@ class MainActivity : FragmentActivity() {
                 )
             }
 
-            LaunchedEffect(needsLock, splashFinished, folderAccessGranted) {
-                if (needsLock && splashFinished && folderAccessGranted) {
+            LaunchedEffect(needsLock, splashFinished) {
+                if (needsLock && splashFinished) {
                     triggerAuth()
+                }
+            }
+
+            LaunchedEffect(startupReady, splashFinished, needsLock) {
+                if (startupReady && splashFinished && !needsLock && !notificationPromptAttempted) {
+                    notificationPromptAttempted = true
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !AppPermissionsHelper.isNotificationPermissionGranted(this@MainActivity)
+                    ) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
                 }
             }
 
@@ -211,18 +222,7 @@ class MainActivity : FragmentActivity() {
                             .background(MaterialTheme.colorScheme.background)
                     ) {
                         if (startupReady && splashFinished) {
-                            if (!folderAccessGranted) {
-                                RequiredPermissionsScreen(
-                                    savedStorageTreeUri = storageTreeUri,
-                                    onStorageFolderGranted = { uri ->
-                                        viewModel.setStorageTreeUri(uri)
-                                        folderAccessGranted = true
-                                    },
-                                    onContinueToApp = {
-                                        folderAccessGranted = true
-                                    }
-                                )
-                            } else if (needsLock) {
+                            if (needsLock) {
                                 AppLockScreen(
                                     errorMessage = lockError,
                                     onUnlockClick = { triggerAuth() }

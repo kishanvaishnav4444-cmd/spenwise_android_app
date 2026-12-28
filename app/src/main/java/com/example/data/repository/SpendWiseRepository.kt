@@ -74,6 +74,7 @@ class SpendWiseRepository(
     val modes: Flow<List<AppModeEntity>> = appModeDao.observeAll()
     val activeModeId: Flow<Long> = settingsDataStore.activeModeIdFlow
     val storageTreeUriFlow: Flow<String?> = settingsDataStore.storageTreeUriFlow
+    val handledCarryoverMonthsFlow: Flow<Set<String>> = settingsDataStore.handledCarryoverMonthsFlow
 
     val activeMode: Flow<AppModeEntity> = combine(modes, activeModeId) { allModes, selectedId ->
         allModes.firstOrNull { it.id == selectedId }
@@ -677,6 +678,76 @@ class SpendWiseRepository(
     suspend fun deleteBudget(budgetId: Long) {
         budgetDao.deleteById(budgetId)
         onLedgerDataChanged()
+    }
+
+    suspend fun markCarryoverHandled(previousMonth: YearMonth) {
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        settingsDataStore.markCarryoverMonthHandled("${modeId}_${previousMonth}")
+    }
+
+    suspend fun applySurplusCarryover(
+        previousMonth: YearMonth,
+        targetMonth: YearMonth,
+        amountPaise: Long
+    ) {
+        require(amountPaise > 0L) { "Carryover amount must be positive" }
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        val prevLabel = DateUtils.formatMonthYear(previousMonth)
+        val catName = "Previous Month Saving"
+        database.withTransaction {
+            val existingCats = categoryDao.getForModeSnapshot(modeId)
+            val catId = existingCats.firstOrNull {
+                it.type == TransactionType.INCOME && it.name.equals(catName, ignoreCase = true)
+            }?.id ?: categoryDao.insert(
+                CategoryEntity(
+                    name = catName,
+                    type = TransactionType.INCOME,
+                    iconKey = "savings",
+                    colorArgb = 0xFF059669L,
+                    isDefault = false,
+                    sortOrder = existingCats.size + 1,
+                    modeId = if (modeId == AppModeIds.PERSONAL) 0L else modeId
+                )
+            )
+            val ts = DateUtils.toEpochMillis(targetMonth.atDay(1), java.time.LocalTime.of(9, 0))
+            val now = System.currentTimeMillis()
+            transactionDao.insert(
+                TransactionEntity(
+                    type = TransactionType.INCOME,
+                    amountPaise = amountPaise,
+                    categoryId = catId,
+                    title = catName,
+                    description = "Carryover saving from $prevLabel",
+                    timestampMillis = ts,
+                    paymentMethod = PaymentMethod.OTHER,
+                    paymentMethodName = "Carryover",
+                    notes = "",
+                    tags = "carryover",
+                    createdAtMillis = now,
+                    updatedAtMillis = now,
+                    modeId = modeId
+                )
+            )
+        }
+        settingsDataStore.markCarryoverMonthHandled("${modeId}_${previousMonth}")
+        onLedgerDataChanged()
+    }
+
+    suspend fun applyDeficitCarryover(
+        previousMonth: YearMonth,
+        targetMonth: YearMonth,
+        deficitPaise: Long
+    ): Boolean {
+        require(deficitPaise > 0L) { "Deficit amount must be positive" }
+        val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        val existing = budgetDao.getForMonthSnapshot(modeId, targetMonth.year, targetMonth.monthValue)
+            .firstOrNull { it.categoryId == BudgetEntity.OVERALL_CATEGORY_ID }
+            ?: return false
+        val newLimit = (existing.limitPaise - deficitPaise).coerceAtLeast(0L)
+        budgetDao.upsert(existing.copy(limitPaise = newLimit))
+        settingsDataStore.markCarryoverMonthHandled("${modeId}_${previousMonth}")
+        onLedgerDataChanged()
+        return true
     }
 
     suspend fun copyPreviousMonthBudgets(targetYear: Int, targetMonth: Int): Int {
