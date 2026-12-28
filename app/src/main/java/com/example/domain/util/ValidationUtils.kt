@@ -119,6 +119,30 @@ object ValidationUtils {
         )
     }
 
+    /**
+     * Determines whether an expense should be checked against the monthly budget.
+     * - Always true for newly created expenses.
+     * - On update, true only when changing INCOME to EXPENSE or increasing an EXPENSE amount.
+     */
+    fun shouldCheckExpenseBudget(
+        newType: TransactionType,
+        newAmountPaise: Long?,
+        existingType: TransactionType? = null,
+        existingAmountPaise: Long? = null
+    ): Boolean {
+        if (newType != TransactionType.EXPENSE || newAmountPaise == null || newAmountPaise <= 0L) {
+            return false
+        }
+        if (existingType == null || existingAmountPaise == null) {
+            return true
+        }
+        return if (existingType != TransactionType.EXPENSE) {
+            true
+        } else {
+            newAmountPaise > existingAmountPaise
+        }
+    }
+
     fun validateBudgetLimit(limitPaise: Long?): String? = when {
         limitPaise == null || limitPaise <= 0L -> "Budget must be greater than ₹0"
         limitPaise > MAX_AMOUNT_PAISE -> "Budget cannot exceed ₹99,99,99,999"

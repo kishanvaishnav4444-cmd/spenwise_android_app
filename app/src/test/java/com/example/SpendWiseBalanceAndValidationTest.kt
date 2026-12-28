@@ -181,4 +181,61 @@ class SpendWiseBalanceAndValidationTest {
         assertEquals(BudgetAlertState.NORMAL, defaultThreshold.alertState)
         assertEquals(BudgetAlertState.WARNING, customThreshold.alertState)
     }
+
+    @Test
+    fun `over-budget check runs only on new expenses, income-to-expense edits, or increased expense amounts`() {
+        // Creating a new expense -> always check
+        assertTrue(ValidationUtils.shouldCheckExpenseBudget(TransactionType.EXPENSE, 50_000L))
+        // Creating a new income -> never check
+        assertFalse(ValidationUtils.shouldCheckExpenseBudget(TransactionType.INCOME, 50_000L))
+        // Invalid/zero amount -> never check
+        assertFalse(ValidationUtils.shouldCheckExpenseBudget(TransactionType.EXPENSE, 0L))
+        assertFalse(ValidationUtils.shouldCheckExpenseBudget(TransactionType.EXPENSE, null))
+
+        // Editing an existing expense with the SAME amount -> do NOT alert
+        assertFalse(
+            ValidationUtils.shouldCheckExpenseBudget(
+                newType = TransactionType.EXPENSE,
+                newAmountPaise = 50_000L,
+                existingType = TransactionType.EXPENSE,
+                existingAmountPaise = 50_000L
+            )
+        )
+        // Editing an existing expense with a LOWER amount -> do NOT alert
+        assertFalse(
+            ValidationUtils.shouldCheckExpenseBudget(
+                newType = TransactionType.EXPENSE,
+                newAmountPaise = 30_000L,
+                existingType = TransactionType.EXPENSE,
+                existingAmountPaise = 50_000L
+            )
+        )
+        // Editing an existing expense with a HIGHER amount -> DO alert
+        assertTrue(
+            ValidationUtils.shouldCheckExpenseBudget(
+                newType = TransactionType.EXPENSE,
+                newAmountPaise = 60_000L,
+                existingType = TransactionType.EXPENSE,
+                existingAmountPaise = 50_000L
+            )
+        )
+        // Editing an existing income changed to expense -> DO alert
+        assertTrue(
+            ValidationUtils.shouldCheckExpenseBudget(
+                newType = TransactionType.EXPENSE,
+                newAmountPaise = 10_000L,
+                existingType = TransactionType.INCOME,
+                existingAmountPaise = 10_000L
+            )
+        )
+        // Editing an existing expense changed to income -> do NOT alert
+        assertFalse(
+            ValidationUtils.shouldCheckExpenseBudget(
+                newType = TransactionType.INCOME,
+                newAmountPaise = 100_000L,
+                existingType = TransactionType.EXPENSE,
+                existingAmountPaise = 50_000L
+            )
+        )
+    }
 }

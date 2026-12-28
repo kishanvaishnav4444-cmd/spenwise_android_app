@@ -294,14 +294,26 @@ fun AddEditTransactionScreen(
     val monthExpenseBeforeTx = monthTotalsExcludingExisting.second
     val availableBeforeThisTx = (monthOverallBudgetPaise ?: 0L) + monthIncomeBeforeTx - monthExpenseBeforeTx
 
+    // Only enforce over-budget checks on new expenses, switching Income -> Expense,
+    // or editing an existing expense to a strictly HIGHER amount.
+    val shouldCheckBudget = remember(type, parsedPaise, existingTransaction?.type, existingTransaction?.amountPaise) {
+        ValidationUtils.shouldCheckExpenseBudget(
+            newType = type,
+            newAmountPaise = parsedPaise,
+            existingType = existingTransaction?.type,
+            existingAmountPaise = existingTransaction?.amountPaise
+        )
+    }
+
     // Live budget impact evaluation while typing an expense
     val liveBalanceCheck = remember(
         parsedPaise,
         type,
         availableBeforeThisTx,
+        shouldCheckBudget,
         settings
     ) {
-        if (type != TransactionType.EXPENSE || parsedPaise == null || parsedPaise <= 0L) {
+        if (!shouldCheckBudget || parsedPaise == null || parsedPaise <= 0L) {
             null
         } else {
             ValidationUtils.validateTransaction(
@@ -322,6 +334,12 @@ fun AddEditTransactionScreen(
     val isFutureDate = remember(selectedDate) { selectedDate.isAfter(LocalDate.now()) }
 
     fun attemptSave() {
+        val enforceBudgetCheck = ValidationUtils.shouldCheckExpenseBudget(
+            newType = type,
+            newAmountPaise = parsedPaise,
+            existingType = existingTransaction?.type,
+            existingAmountPaise = existingTransaction?.amountPaise
+        )
         val result = ValidationUtils.validateTransaction(
             amountPaise = parsedPaise,
             categoryId = selectedCategoryId,
@@ -329,7 +347,7 @@ fun AddEditTransactionScreen(
             notes = "",
             type = type,
             title = title.trim(),
-            availableBalanceBeforeTxPaise = availableBeforeThisTx,
+            availableBalanceBeforeTxPaise = if (enforceBudgetCheck) availableBeforeThisTx else null,
             lowBalanceThresholdPaise = settings.lowBalanceThresholdPaise,
             warnOnInsufficientBalance = settings.warnOnInsufficientBalance,
             blockInsufficientBalance = settings.blockInsufficientBalance,
@@ -368,8 +386,9 @@ fun AddEditTransactionScreen(
             title = title.trim()
         )
 
-        // If expense exceeds Available Balance (non-blocking mode), ask user to confirm
-        val exceedsBalance = type == TransactionType.EXPENSE && (availableBeforeThisTx - parsedPaise) < 0L
+        // If expense exceeds remaining budget (non-blocking mode), ask user to confirm
+        // only for new expenses or when an edit raises the expense amount (or flips income to expense).
+        val exceedsBalance = enforceBudgetCheck && (availableBeforeThisTx - parsedPaise) < 0L
         if (exceedsBalance && settings.warnOnInsufficientBalance && !settings.blockInsufficientBalance) {
             pendingInsufficientSave = entity
         } else {
@@ -1051,14 +1070,16 @@ fun AddEditTransactionScreen(
     pendingInsufficientSave?.let { entityToSave ->
         val shortfall = MoneyFormatter.formatInr(entityToSave.amountPaise - availableBeforeThisTx)
         val avail = MoneyFormatter.formatInr(availableBeforeThisTx.coerceAtLeast(0L))
+        val dialogMessage = if (existingTransaction != null && existingTransaction.type == TransactionType.EXPENSE) {
+            val increase = MoneyFormatter.formatInr((entityToSave.amountPaise - existingTransaction.amountPaise).coerceAtLeast(0L))
+            "Increasing this expense from ${MoneyFormatter.formatInr(existingTransaction.amountPaise)} to ${MoneyFormatter.formatInr(entityToSave.amountPaise)} (+$increase) exceeds your remaining monthly budget ($avail) by $shortfall. Do you still want to update it?"
+        } else {
+            "This ${MoneyFormatter.formatInr(entityToSave.amountPaise)} expense exceeds your remaining monthly budget ($avail) by $shortfall. Do you still want to record it?"
+        }
         AlertDialog(
             onDismissRequest = { pendingInsufficientSave = null },
             title = { Text("Exceeds Monthly Budget") },
-            text = {
-                Text(
-                    "This ${MoneyFormatter.formatInr(entityToSave.amountPaise)} expense exceeds your remaining monthly budget ($avail) by $shortfall. Do you still want to record it?"
-                )
-            },
+            text = { Text(dialogMessage) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -1066,7 +1087,7 @@ fun AddEditTransactionScreen(
                         onSave(entityToSave)
                     }
                 ) {
-                    Text("Save Anyway")
+                    Text(if (isEditing) "Update Anyway" else "Save Anyway")
                 }
             },
             dismissButton = {
