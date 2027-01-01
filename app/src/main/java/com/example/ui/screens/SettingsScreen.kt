@@ -183,6 +183,7 @@ private data class CsvExportRequest(
 fun SettingsScreen(
     settings: AppSettings,
     activeMode: AppModeEntity,
+    activeMonth: YearMonth = YearMonth.now(),
     modeSettings: ModeSpecificSettings,
     modesCount: Int,
     canUseBiometricLock: Boolean,
@@ -239,7 +240,7 @@ fun SettingsScreen(
     onCountRangeMatches: suspend (startMillis: Long, endExclusiveMillis: Long, typeFilter: TransactionType?) -> Int,
     onGenerateCsv: suspend (startMillis: Long, endExclusiveMillis: Long, typeFilter: TransactionType?, includeSummaryRow: Boolean) -> Pair<String, Int>,
     onBuildPdfBill: suspend (startMillis: Long, endExclusiveMillis: Long, periodLabel: String, typeFilter: TransactionType?, includeCategorySummary: Boolean) -> PdfBillData,
-    onGenerateFullBackup: suspend () -> String,
+    onGenerateFullBackup: suspend (targetMonth: YearMonth?) -> String,
     onParseBackup: (String) -> BackupParseResult,
     onConfirmRestore: (ValidatedBackupData) -> Unit,
     onDeleteAllData: () -> Unit,
@@ -309,11 +310,15 @@ fun SettingsScreen(
 
     var pendingRestoreData by remember { mutableStateOf<ValidatedBackupData?>(null) }
     var restoreErrorMsg by remember { mutableStateOf<String?>(null) }
+    var pendingBackupTargetMonth by remember { mutableStateOf<YearMonth?>(null) }
+    var showMonthBackupWarning by remember { mutableStateOf(false) }
 
     var deleteAllStep by remember { mutableStateOf(0) }
     var pendingReminderAction by remember { mutableStateOf<String?>(null) }
 
     val dateStamp = remember { LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE) }
+    val currentMonth = YearMonth.now()
+    val isViewingOtherMonth = activeMonth != currentMonth
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -415,19 +420,35 @@ fun SettingsScreen(
     val backupCreateLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
+        val target = pendingBackupTargetMonth
+        pendingBackupTargetMonth = null
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             try {
-                val json = onGenerateFullBackup()
+                val json = onGenerateFullBackup(target)
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { os ->
                         os.write(json.toByteArray(Charsets.UTF_8))
                     } ?: error("Unable to write backup file")
                 }
-                onShowMessage("Full backup saved successfully")
+                val msg = if (target != null) {
+                    "${DateUtils.formatMonthYear(target)} backup saved successfully"
+                } else {
+                    "Full backup saved successfully"
+                }
+                onShowMessage(msg)
             } catch (e: Exception) {
                 onShowMessage("Backup failed: ${e.message ?: "unknown error"}")
             }
+        }
+    }
+
+    fun startBackupFlow() {
+        if (isViewingOtherMonth) {
+            showMonthBackupWarning = true
+        } else {
+            pendingBackupTargetMonth = null
+            backupCreateLauncher.launch("spendwise_backup_$dateStamp.json")
         }
     }
 
@@ -526,7 +547,7 @@ fun SettingsScreen(
                             )
                         }
                         Button(
-                            onClick = { backupCreateLauncher.launch("spendwise_backup_$dateStamp.json") },
+                            onClick = { startBackupFlow() },
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier.testTag("reminder_backup_now_button")
@@ -1272,8 +1293,8 @@ fun SettingsScreen(
                     SettingsQuickTile(
                         icon = Icons.Rounded.Backup,
                         title = "Backup JSON",
-                        subtitle = "All data & settings",
-                        onClick = { backupCreateLauncher.launch("spendwise_backup_$dateStamp.json") },
+                        subtitle = if (isViewingOtherMonth) "${DateUtils.formatMonthYear(activeMonth)} only" else "All data & settings",
+                        onClick = { startBackupFlow() },
                         testTag = "settings_full_backup_row",
                         modifier = Modifier.weight(1f),
                         containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
@@ -1999,10 +2020,46 @@ fun SettingsScreen(
         )
     }
 
+    if (showMonthBackupWarning) {
+        val selectedLabel = DateUtils.formatMonthYear(activeMonth)
+        val currentLabel = DateUtils.formatMonthYear(currentMonth)
+        AlertDialog(
+            onDismissRequest = { showMonthBackupWarning = false },
+            title = { Text("Backup $selectedLabel Only?") },
+            text = {
+                Text(
+                    "Your global month filter on Home is currently set to $selectedLabel, not the current month ($currentLabel).\n\n" +
+                        "This backup file will include only $selectedLabel records — not other months.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showMonthBackupWarning = false
+                        pendingBackupTargetMonth = activeMonth
+                        val mm = activeMonth.monthValue.toString().padStart(2, '0')
+                        backupCreateLauncher.launch("spendwise_backup_${activeMonth.year}_$mm.json")
+                    },
+                    modifier = Modifier.testTag("confirm_month_backup_button")
+                ) {
+                    Text("Backup $selectedLabel")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMonthBackupWarning = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     // Restore Confirmation Dialog
     pendingRestoreData?.let { data ->
         val trashCount = data.transactions.count { it.isDeleted }
         val lines = buildList {
+            data.backupMonth?.let { monthKey ->
+                val formatted = runCatching { DateUtils.formatMonthYear(YearMonth.parse(monthKey)) }.getOrDefault(monthKey)
+                add("• Month backup: $formatted")
+            }
             val txLabel = if (trashCount > 0) "${data.transactions.size} transactions ($trashCount in Trash)" else "${data.transactions.size} transactions"
             add("• $txLabel")
             add("• ${data.categories.size} categories & ${data.budgets.size} budgets")

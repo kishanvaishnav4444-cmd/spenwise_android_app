@@ -60,12 +60,14 @@ object BackupManager {
         modeRecords: List<ModeRecordEntity> = emptyList(),
         activeModeId: Long = AppModeIds.PERSONAL,
         handledCarryoverMonths: Set<String> = emptySet(),
-        exportedAtMillis: Long = System.currentTimeMillis()
+        exportedAtMillis: Long = System.currentTimeMillis(),
+        backupMonth: String? = null
     ): String {
         val payload = SpendWiseBackupPayload(
             appName = "SpendWise",
             schemaVersion = SpendWiseBackupPayload.CURRENT_SCHEMA_VERSION,
             exportedAtMillis = exportedAtMillis,
+            backupMonth = backupMonth,
             settings = BackupSettingsDto(
                 themeMode = settings.themeMode.name,
                 dateFormat = settings.dateFormat.name,
@@ -741,7 +743,8 @@ object BackupManager {
                 loans = loans,
                 loanPayments = loanPayments,
                 businessEntries = businessEntries,
-                modeRecords = modeRecords
+                modeRecords = modeRecords,
+                backupMonth = payload.backupMonth?.takeIf { it.isNotBlank() }
             )
         )
     }

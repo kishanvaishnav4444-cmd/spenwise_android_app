@@ -185,4 +185,106 @@ class ExampleRobolectricTest {
         assertTrue(settingsStore.getSnapshot().biometricLockEnabled)
         assertEquals(setOf("1:2026-10"), settingsStore.getHandledCarryoverMonthsSnapshot())
     }
+
+    @Test
+    fun `applySurplusCarryover is idempotent and creates income transaction once`() = runTest {
+        val settingsStore = SettingsDataStore(context)
+        val repo = SpendWiseRepository(database, settingsStore)
+        repo.ensureDefaultCategoriesSeeded()
+
+        val prev = java.time.YearMonth.of(2026, 11)
+        val target = java.time.YearMonth.of(2026, 12)
+
+        val first = repo.applySurplusCarryover(previousMonth = prev, targetMonth = target, amountPaise = 250_000L)
+        val second = repo.applySurplusCarryover(previousMonth = prev, targetMonth = target, amountPaise = 250_000L)
+
+        assertTrue(first)
+        org.junit.Assert.assertFalse(second)
+
+        val txs = repo.transactions.first()
+        assertEquals(1, txs.size)
+        assertEquals(TransactionType.INCOME, txs.first().type)
+        assertEquals(250_000L, txs.first().amountPaise)
+        assertEquals("Previous Month Saving", txs.first().title)
+        assertTrue(txs.first().description.startsWith("Carryover saving from"))
+    }
+
+    @Test
+    fun `applyDeficitCarryover creates expense transaction without requiring a monthly budget and is idempotent`() = runTest {
+        val settingsStore = SettingsDataStore(context)
+        val repo = SpendWiseRepository(database, settingsStore)
+        repo.ensureDefaultCategoriesSeeded()
+
+        val prev = java.time.YearMonth.of(2026, 11)
+        val target = java.time.YearMonth.of(2026, 12)
+
+        // Confirm no budgets exist for target month
+        assertTrue(repo.budgets.first().isEmpty())
+
+        val first = repo.applyDeficitCarryover(previousMonth = prev, targetMonth = target, deficitPaise = 75_000L)
+        val second = repo.applyDeficitCarryover(previousMonth = prev, targetMonth = target, deficitPaise = 75_000L)
+
+        assertTrue(first)
+        org.junit.Assert.assertFalse(second)
+
+        val txs = repo.transactions.first()
+        assertEquals(1, txs.size)
+        assertEquals(TransactionType.EXPENSE, txs.first().type)
+        assertEquals(75_000L, txs.first().amountPaise)
+        assertEquals("Previous Month Deficit", txs.first().title)
+        assertTrue(txs.first().description.startsWith("Carryover deficit from"))
+        assertEquals("Carryover", txs.first().paymentMethodName)
+        assertTrue(repo.budgets.first().isEmpty())
+    }
+
+    @Test
+    fun `createFullBackupJson with targetMonth exports only that month and preserves lastBackupTimestamp`() = runTest {
+        val settingsStore = SettingsDataStore(context)
+        val repo = SpendWiseRepository(database, settingsStore)
+        repo.ensureDefaultCategoriesSeeded()
+        val foodId = repo.categories.first().first { it.name == "Food" }.id
+
+        val novMillis = com.example.domain.util.DateUtils.startOfDayMillis(java.time.LocalDate.of(2026, 11, 15))
+        val decMillis = com.example.domain.util.DateUtils.startOfDayMillis(java.time.LocalDate.of(2026, 12, 10))
+
+        repo.insertTransaction(
+            TransactionEntity(
+                type = TransactionType.EXPENSE,
+                amountPaise = 10_000L,
+                categoryId = foodId,
+                description = "November Lunch",
+                timestampMillis = novMillis,
+                paymentMethod = PaymentMethod.UPI
+            )
+        )
+        repo.insertTransaction(
+            TransactionEntity(
+                type = TransactionType.EXPENSE,
+                amountPaise = 20_000L,
+                categoryId = foodId,
+                description = "December Dinner",
+                timestampMillis = decMillis,
+                paymentMethod = PaymentMethod.UPI
+            )
+        )
+        repo.upsertBudget(2026, 11, BudgetEntity.OVERALL_CATEGORY_ID, 500_000L)
+        repo.upsertBudget(2026, 12, BudgetEntity.OVERALL_CATEGORY_ID, 600_000L)
+
+        // Ensure lastBackupTimestampMillis starts null
+        assertEquals(null, settingsStore.getSnapshot().lastBackupTimestampMillis)
+
+        val novJson = repo.createFullBackupJson(targetMonth = java.time.YearMonth.of(2026, 11))
+        val parsed = BackupManager.parseAndValidate(novJson)
+        assertTrue(parsed is BackupParseResult.Valid)
+        val data = (parsed as BackupParseResult.Valid).data
+
+        assertEquals("2026-11", data.backupMonth)
+        assertEquals(1, data.transactions.size)
+        assertEquals("November Lunch", data.transactions.first().description)
+        assertEquals(1, data.budgets.size)
+        assertEquals(11, data.budgets.first().month)
+        assertEquals(2026, data.budgets.first().year)
+        // Partial month backup must not mark full backup timestamp as updated
+        assertEquals(null, settingsStore.getSnapshot().lastBackupTimestampMillis)
+    }
 }

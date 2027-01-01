@@ -263,7 +263,8 @@ data class SpendWiseBackupPayload(
     val loans: List<BackupLoanDto> = emptyList(),
     val loanPayments: List<BackupLoanPaymentDto> = emptyList(),
     val businessEntries: List<BackupBusinessEntryDto> = emptyList(),
-    val modeRecords: List<BackupModeRecordDto> = emptyList()
+    val modeRecords: List<BackupModeRecordDto> = emptyList(),
+    val backupMonth: String? = null
 ) {
     companion object {
         const val MIN_SUPPORTED_SCHEMA_VERSION = 1
@@ -287,7 +288,8 @@ data class ValidatedBackupData(
     val loans: List<LoanEntity> = emptyList(),
     val loanPayments: List<LoanPaymentEntity> = emptyList(),
     val businessEntries: List<BusinessEntryEntity> = emptyList(),
-    val modeRecords: List<ModeRecordEntity> = emptyList()
+    val modeRecords: List<ModeRecordEntity> = emptyList(),
+    val backupMonth: String? = null
 ) {
     val isFullSchemaBackup: Boolean get() = schemaVersion >= 2
 }

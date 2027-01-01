@@ -310,6 +310,38 @@ class SpendWiseViewModel(
     private val _stockFilter = MutableStateFlow(StockUiFilter())
 
     private var preserveNextTransactionFilter: Boolean = false
+    private val inFlightCarryoverKeys: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+
+    private fun scheduleAutoSurplusCarryover(
+        modeId: Long,
+        previousMonth: YearMonth,
+        targetMonth: YearMonth,
+        amountPaise: Long
+    ) {
+        if (amountPaise <= 0L) return
+        val key = "${modeId}_${previousMonth}"
+        if (!inFlightCarryoverKeys.add(key)) return
+        viewModelScope.launch {
+            try {
+                val applied = repository.applySurplusCarryover(
+                    previousMonth = previousMonth,
+                    targetMonth = targetMonth,
+                    amountPaise = amountPaise
+                )
+                if (applied) {
+                    _uiEvents.emit(UiEvent.PlaySound(AppSoundEffect.INCOME_CREDIT))
+                    _uiEvents.emit(
+                        UiEvent.ShowSnackbar(
+                            "Auto-carried forward ${MoneyFormatter.formatInr(amountPaise, trimZeroPaise = true)} from ${DateUtils.formatMonthYear(previousMonth)}",
+                            tone = ToastTone.SUCCESS
+                        )
+                    )
+                }
+            } finally {
+                inFlightCarryoverKeys.remove(key)
+            }
+        }
+    }
 
     private fun currentMonthDefaultFilter(referenceDate: LocalDate = _activeReferenceDate.value): TransactionFilter {
         val zone = ZoneId.systemDefault()
@@ -443,11 +475,8 @@ class SpendWiseViewModel(
             null
         }
 
-        val recentForView = if (isCurrentMonth && refDate == realToday) {
-            allTxs.take(30)
-        } else {
-            selectedMonthTxs.take(30)
-        }
+        // Always show only transactions belonging to the active month on Home
+        val recentForView = selectedMonthTxs.take(30)
 
         val currentRealYm = YearMonth.from(realToday)
         val prevYm = currentRealYm.minusMonths(1)
@@ -473,20 +502,26 @@ class SpendWiseViewModel(
                     overallMonthlyBudgetPaise = prevOverallBudget
                 )
                 val closing = prevHealth.availableBalancePaise
-                if (closing != 0L) {
-                    val targetBudget = allBudgets.firstOrNull {
-                        it.year == currentRealYm.year &&
-                            it.month == currentRealYm.monthValue &&
-                            it.categoryId == BudgetEntity.OVERALL_CATEGORY_ID
-                    }?.limitPaise
-                    MonthCarryoverPrompt(
-                        previousMonth = prevYm,
-                        targetMonth = currentRealYm,
-                        balancePaise = closing,
-                        targetMonthOverallBudgetPaise = targetBudget
-                    )
-                } else {
-                    null
+                when {
+                    closing > 0L -> {
+                        // Positive balance automatically carries forward as Income — no prompt needed
+                        scheduleAutoSurplusCarryover(mode.id, prevYm, currentRealYm, closing)
+                        null
+                    }
+                    closing < 0L -> {
+                        val targetBudget = allBudgets.firstOrNull {
+                            it.year == currentRealYm.year &&
+                                it.month == currentRealYm.monthValue &&
+                                it.categoryId == BudgetEntity.OVERALL_CATEGORY_ID
+                        }?.limitPaise
+                        MonthCarryoverPrompt(
+                            previousMonth = prevYm,
+                            targetMonth = currentRealYm,
+                            balancePaise = closing,
+                            targetMonthOverallBudgetPaise = targetBudget
+                        )
+                    }
+                    else -> null
                 }
             } else {
                 null
@@ -498,7 +533,7 @@ class SpendWiseViewModel(
         HomeUiState(
             activeMode = mode,
             referenceDate = refDate,
-            isCurrentMonth = isCurrentMonth && refDate == realToday,
+            isCurrentMonth = isCurrentMonth,
             analytics = analytics,
             balanceHealth = health,
             todaySpendPaise = selectedDaySpend,
@@ -1394,14 +1429,7 @@ class SpendWiseViewModel(
                 _uiEvents.emit(UiEvent.PlaySound(AppSoundEffect.BUDGET_WARNING))
                 _uiEvents.emit(
                     UiEvent.ShowSnackbar(
-                        "Deducted ${MoneyFormatter.formatInr(deficit, trimZeroPaise = true)} from ${DateUtils.formatMonthYear(prompt.targetMonth)} budget",
-                        tone = ToastTone.WARNING
-                    )
-                )
-            } else {
-                _uiEvents.emit(
-                    UiEvent.ShowSnackbar(
-                        "Set a monthly budget for ${DateUtils.formatMonthYear(prompt.targetMonth)} first, or skip carryover",
+                        "Recorded ${MoneyFormatter.formatInr(deficit, trimZeroPaise = true)} as Previous Month Deficit",
                         tone = ToastTone.WARNING
                     )
                 )
@@ -1815,7 +1843,8 @@ class SpendWiseViewModel(
         typeFilter: TransactionType? = null
     ): Int = repository.countTransactionsInRange(startMillis, endExclusiveMillis, typeFilter)
 
-    suspend fun generateFullBackupJson(): String = repository.createFullBackupJson()
+    suspend fun generateFullBackupJson(targetMonth: YearMonth? = null): String =
+        repository.createFullBackupJson(targetMonth)
 
     fun parseBackupJson(rawJson: String): BackupParseResult = BackupManager.parseAndValidate(rawJson)
 

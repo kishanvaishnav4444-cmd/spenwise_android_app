@@ -256,6 +256,7 @@ fun SpendWiseRootApp(
     val budgets by viewModel.budgets.collectAsStateWithLifecycle()
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val activeReferenceDate by viewModel.activeReferenceDate.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val deletedTransactions by viewModel.deletedTransactions.collectAsStateWithLifecycle()
     val deletedTransactionCount by viewModel.deletedTransactionCount.collectAsStateWithLifecycle()
@@ -637,6 +638,7 @@ fun SpendWiseRootApp(
                             SettingsScreen(
                                 settings = settings,
                                 activeMode = activeMode,
+                                activeMonth = java.time.YearMonth.from(activeReferenceDate),
                                 modeSettings = activeModeSettings,
                                 modesCount = modes.size,
                                 canUseBiometricLock = canUseBiometricLock,
@@ -706,7 +708,7 @@ fun SpendWiseRootApp(
                                 onBuildPdfBill = { start, end, periodLabel, type, includeCats ->
                                     viewModel.buildPdfBillForRange(start, end, periodLabel, type, includeCats)
                                 },
-                                onGenerateFullBackup = { viewModel.generateFullBackupJson() },
+                                onGenerateFullBackup = { targetMonth -> viewModel.generateFullBackupJson(targetMonth) },
                                 onParseBackup = viewModel::parseBackupJson,
                                 onConfirmRestore = { data -> viewModel.restoreBackup(data) },
                                 onDeleteAllData = { viewModel.deleteAllData() },

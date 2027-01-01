@@ -99,9 +99,11 @@ import com.example.ui.theme.SpendWiseTextStyles
 import com.example.ui.theme.SpendWiseThemeExtras
 import com.example.ui.viewmodel.HomeUiState
 import com.example.ui.viewmodel.MonthCarryoverPrompt
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
+import java.time.Month
+import java.time.YearMonth
+import java.time.format.TextStyle
+import java.util.Locale
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -212,12 +214,12 @@ fun HomeScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.EditCalendar,
-                                        contentDescription = "Change app date",
+                                        contentDescription = "Change app month",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
-                                        text = if (state.isCurrentMonth) activeDateLabel else periodLabel,
+                                        text = DateUtils.formatMonthYear(YearMonth.from(activeDate)),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = if (state.isCurrentMonth) FontWeight.Medium else FontWeight.SemiBold,
                                         color = if (state.isCurrentMonth) {
@@ -542,7 +544,7 @@ fun HomeScreen(
                         )
                         if (displayedTxs.isEmpty()) {
                             Text(
-                                text = "No transactions recorded yet.",
+                                text = "No transactions in $periodLabel yet.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
@@ -589,62 +591,35 @@ fun HomeScreen(
         val prevLabel = DateUtils.formatMonthYear(prompt.previousMonth)
         val targetLabel = DateUtils.formatMonthYear(prompt.targetMonth)
         val absAmountStr = MoneyFormatter.formatInr(abs(prompt.balancePaise), trimZeroPaise = trimDecimals)
-        val deficitExceedsBudget = prompt.isDeficit &&
-            prompt.targetMonthOverallBudgetPaise != null &&
-            abs(prompt.balancePaise) > prompt.targetMonthOverallBudgetPaise
-        val missingTargetBudget = prompt.isDeficit && prompt.targetMonthOverallBudgetPaise == null
 
         val dialogTitle = when {
-            !isApply -> "Skip $prevLabel Carryover?"
-            prompt.isSurplus -> "Add Previous Month Saving?"
-            missingTargetBudget -> "Set $targetLabel Budget First"
-            else -> "Deduct Deficit from Budget?"
+            !isApply -> "Skip $prevLabel Deficit?"
+            else -> "Keep $prevLabel Deficit?"
         }
         val dialogBody = when {
-            !isApply -> "Any remaining balance or deficit ($absAmountStr) from $prevLabel will not be carried over to $targetLabel.\n\nNote: This action cannot be reverted."
-            prompt.isSurplus -> "This will record $absAmountStr as an Income transaction titled \"Previous Month Saving\" in $targetLabel.\n\nNote: This action cannot be reverted."
-            missingTargetBudget -> "$targetLabel does not have a monthly budget set yet. Please set a budget in Budgets first, or skip this carryover."
-            deficitExceedsBudget -> "This will deduct $absAmountStr from your $targetLabel monthly budget (${MoneyFormatter.formatInr(prompt.targetMonthOverallBudgetPaise!!, trimZeroPaise = trimDecimals)}), reducing it to ₹0.\n\nNote: This action cannot be reverted."
-            else -> {
-                val afterBudget = (prompt.targetMonthOverallBudgetPaise ?: 0L) - abs(prompt.balancePaise)
-                "This will deduct $absAmountStr from your $targetLabel monthly budget, changing it from ${MoneyFormatter.formatInr(prompt.targetMonthOverallBudgetPaise ?: 0L, trimZeroPaise = trimDecimals)} to ${MoneyFormatter.formatInr(afterBudget, trimZeroPaise = trimDecimals)}.\n\nNote: This action cannot be reverted."
-            }
+            !isApply -> "The -$absAmountStr deficit from $prevLabel will not be carried over to $targetLabel.\n\nNote: This action cannot be reverted."
+            else -> "This will automatically record $absAmountStr as an Expense transaction titled \"Previous Month Deficit\" in $targetLabel.\n\nNote: This action cannot be reverted."
         }
         AlertDialog(
             onDismissRequest = { pendingCarryoverAction = null },
             title = { Text(dialogTitle) },
             text = { Text(dialogBody) },
             confirmButton = {
-                if (isApply && missingTargetBudget) {
-                    TextButton(
-                        onClick = {
-                            pendingCarryoverAction = null
-                            onOpenBudgets()
+                TextButton(
+                    onClick = {
+                        pendingCarryoverAction = null
+                        if (!isApply) {
+                            onSkipCarryover(prompt)
+                        } else {
+                            onConfirmDeficitCarryover(prompt)
                         }
-                    ) {
-                        Text("Open Budgets")
-                    }
-                } else {
-                    TextButton(
-                        onClick = {
-                            pendingCarryoverAction = null
-                            when {
-                                !isApply -> onSkipCarryover(prompt)
-                                prompt.isSurplus -> onConfirmSurplusCarryover(prompt)
-                                else -> onConfirmDeficitCarryover(prompt)
-                            }
-                        },
-                        modifier = Modifier.testTag("carryover_confirm_button")
-                    ) {
-                        Text(
-                            text = when {
-                                !isApply -> "Yes, Skip"
-                                prompt.isSurplus -> "Yes, Add Saving"
-                                else -> "Yes, Deduct"
-                            },
-                            color = if (prompt.isDeficit && isApply) semantic.expense else MaterialTheme.colorScheme.primary
-                        )
-                    }
+                    },
+                    modifier = Modifier.testTag("carryover_confirm_button")
+                ) {
+                    Text(
+                        text = if (!isApply) "Yes, Skip" else "Yes, Keep",
+                        color = if (isApply) semantic.expense else MaterialTheme.colorScheme.primary
+                    )
                 }
             },
             dismissButton = {
@@ -659,92 +634,155 @@ fun HomeScreen(
     }
 
     if (showDatePickerDialog) {
-        val pickerState = rememberDatePickerState(
-            initialSelectedDateMillis = activeDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        )
-        DatePickerDialog(
-            onDismissRequest = { showDatePickerDialog = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pickerState.selectedDateMillis?.let { ms ->
-                            val picked = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
-                            onReferenceDateChange(picked)
-                        }
-                        showDatePickerDialog = false
-                    },
-                    modifier = Modifier.testTag("home_date_picker_apply_button")
-                ) {
-                    Text("Apply")
-                }
+        val currentRealYm = remember { YearMonth.now() }
+        val activeYm = remember(activeDate) { YearMonth.from(activeDate) }
+        MonthYearPickerDialog(
+            selectedMonth = activeYm,
+            currentRealMonth = currentRealYm,
+            onSelectMonth = { chosenYm ->
+                val targetDate = if (chosenYm == currentRealYm) LocalDate.now() else chosenYm.atDay(1)
+                onReferenceDateChange(targetDate)
+                showDatePickerDialog = false
             },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (!state.isCurrentMonth) {
-                        TextButton(
-                            onClick = {
-                                onResetReferenceDate()
-                                showDatePickerDialog = false
-                            }
+            onResetCurrentMonth = {
+                onResetReferenceDate()
+                showDatePickerDialog = false
+            },
+            onDismiss = { showDatePickerDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun MonthYearPickerDialog(
+    selectedMonth: YearMonth,
+    currentRealMonth: YearMonth,
+    onSelectMonth: (YearMonth) -> Unit,
+    onResetCurrentMonth: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var pickerYear by remember(selectedMonth) { mutableIntStateOf(selectedMonth.year) }
+    val monthRows = remember { Month.entries.chunked(3) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Select Month",
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = { pickerYear -= 1 },
+                            modifier = Modifier.testTag("home_month_picker_prev_year")
                         ) {
-                            Text("Reset Today")
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                contentDescription = "Previous year"
+                            )
+                        }
+                        Text(
+                            text = pickerYear.toString(),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        IconButton(
+                            onClick = { pickerYear += 1 },
+                            modifier = Modifier.testTag("home_month_picker_next_year")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Next year"
+                            )
                         }
                     }
-                    TextButton(onClick = { showDatePickerDialog = false }) {
-                        Text("Cancel")
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    monthRows.forEach { rowMonths ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowMonths.forEach { month ->
+                                val ym = YearMonth.of(pickerYear, month)
+                                val isSelected = ym == selectedMonth
+                                val isRealCurrent = ym == currentRealMonth
+                                val label = month.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+                                Surface(
+                                    onClick = { onSelectMonth(ym) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = when {
+                                        isSelected -> MaterialTheme.colorScheme.primaryContainer
+                                        isRealCurrent -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                                        else -> MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    border = BorderStroke(
+                                        width = if (isSelected || isRealCurrent) 1.5.dp else 1.dp,
+                                        color = when {
+                                            isSelected -> MaterialTheme.colorScheme.primary
+                                            isRealCurrent -> MaterialTheme.colorScheme.secondary
+                                            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("home_month_picker_${pickerYear}_${month.value}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (isSelected || isRealCurrent) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        },
+        dismissButton = {
+            if (selectedMonth != currentRealMonth) {
+                TextButton(
+                    onClick = onResetCurrentMonth,
+                    modifier = Modifier.testTag("home_month_picker_current_button")
                 ) {
-                    TextButton(
-                        onClick = {
-                            onReferenceDateChange(activeDate.minusMonths(1))
-                            showDatePickerDialog = false
-                        }
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                            contentDescription = "Previous month",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text("Prev month")
-                    }
-                    TextButton(
-                        onClick = {
-                            onReferenceDateChange(activeDate.plusMonths(1))
-                            showDatePickerDialog = false
-                        }
-                    ) {
-                        Text("Next month")
-                        Icon(
-                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "Next month",
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    Text("Current Month")
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                DatePicker(
-                    state = pickerState,
-                    title = {
-                        Text(
-                            text = "View app data for date / month",
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(start = 24.dp, top = 12.dp)
-                        )
-                    }
-                )
             }
         }
-    }
+    )
 }
 
 @Composable
@@ -1465,11 +1503,7 @@ private fun MonthCarryoverBannerCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = if (prompt.isSurplus) {
-                            "Add remaining balance to $targetLabel as \"Previous Month Saving\" income?"
-                        } else {
-                            "Deduct this overspend directly from your $targetLabel monthly budget?"
-                        },
+                        text = "Record this overspend as a \"Previous Month Deficit\" expense in $targetLabel? No budget needed.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1492,7 +1526,7 @@ private fun MonthCarryoverBannerCard(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.testTag("carryover_apply_button")
                 ) {
-                    Text(if (prompt.isSurplus) "Add to Budget" else "Deduct from Budget")
+                    Text("Keep Deficit")
                 }
             }
         }

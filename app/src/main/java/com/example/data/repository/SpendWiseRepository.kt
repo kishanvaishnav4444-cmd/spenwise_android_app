@@ -37,6 +37,7 @@ import com.example.domain.model.IndianBankTemplate
 import com.example.domain.model.IndianBanksCatalog
 import com.example.domain.model.ModeSpecificSettings
 import com.example.domain.model.PaymentMethod
+import com.example.domain.model.PeriodType
 import com.example.domain.model.SpecializedModeType
 import com.example.domain.model.StockExchange
 import com.example.domain.model.TextColorTheme
@@ -48,6 +49,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.YearMonth
 import java.time.ZoneId
 
@@ -59,6 +62,7 @@ class SpendWiseRepository(
     private val onLedgerDataChanged: () -> Unit = {},
     private val onRemindersChanged: (AppSettings) -> Unit = {}
 ) {
+    private val carryoverMutex = Mutex()
     private val categoryDao = database.categoryDao()
     private val transactionDao = database.transactionDao()
     private val budgetDao = database.budgetDao()
@@ -689,9 +693,11 @@ class SpendWiseRepository(
         previousMonth: YearMonth,
         targetMonth: YearMonth,
         amountPaise: Long
-    ) {
+    ): Boolean = carryoverMutex.withLock {
         require(amountPaise > 0L) { "Carryover amount must be positive" }
         val modeId = settingsDataStore.getActiveModeIdSnapshot()
+        val key = "${modeId}_${previousMonth}"
+        if (key in settingsDataStore.getHandledCarryoverMonthsSnapshot()) return@withLock false
         val prevLabel = DateUtils.formatMonthYear(previousMonth)
         val catName = "Previous Month Saving"
         database.withTransaction {
@@ -729,25 +735,60 @@ class SpendWiseRepository(
                 )
             )
         }
-        settingsDataStore.markCarryoverMonthHandled("${modeId}_${previousMonth}")
+        settingsDataStore.markCarryoverMonthHandled(key)
         onLedgerDataChanged()
+        return@withLock true
     }
 
     suspend fun applyDeficitCarryover(
         previousMonth: YearMonth,
         targetMonth: YearMonth,
         deficitPaise: Long
-    ): Boolean {
+    ): Boolean = carryoverMutex.withLock {
         require(deficitPaise > 0L) { "Deficit amount must be positive" }
         val modeId = settingsDataStore.getActiveModeIdSnapshot()
-        val existing = budgetDao.getForMonthSnapshot(modeId, targetMonth.year, targetMonth.monthValue)
-            .firstOrNull { it.categoryId == BudgetEntity.OVERALL_CATEGORY_ID }
-            ?: return false
-        val newLimit = (existing.limitPaise - deficitPaise).coerceAtLeast(0L)
-        budgetDao.upsert(existing.copy(limitPaise = newLimit))
-        settingsDataStore.markCarryoverMonthHandled("${modeId}_${previousMonth}")
+        val key = "${modeId}_${previousMonth}"
+        if (key in settingsDataStore.getHandledCarryoverMonthsSnapshot()) return@withLock false
+        val prevLabel = DateUtils.formatMonthYear(previousMonth)
+        val catName = "Previous Month Deficit"
+        database.withTransaction {
+            val existingCats = categoryDao.getForModeSnapshot(modeId)
+            val catId = existingCats.firstOrNull {
+                it.type == TransactionType.EXPENSE && it.name.equals(catName, ignoreCase = true)
+            }?.id ?: categoryDao.insert(
+                CategoryEntity(
+                    name = catName,
+                    type = TransactionType.EXPENSE,
+                    iconKey = "trending_down",
+                    colorArgb = 0xFFDC2626L,
+                    isDefault = false,
+                    sortOrder = existingCats.size + 1,
+                    modeId = if (modeId == AppModeIds.PERSONAL) 0L else modeId
+                )
+            )
+            val ts = DateUtils.toEpochMillis(targetMonth.atDay(1), java.time.LocalTime.of(9, 0))
+            val now = System.currentTimeMillis()
+            transactionDao.insert(
+                TransactionEntity(
+                    type = TransactionType.EXPENSE,
+                    amountPaise = deficitPaise,
+                    categoryId = catId,
+                    title = catName,
+                    description = "Carryover deficit from $prevLabel",
+                    timestampMillis = ts,
+                    paymentMethod = PaymentMethod.OTHER,
+                    paymentMethodName = "Carryover",
+                    notes = "",
+                    tags = "carryover",
+                    createdAtMillis = now,
+                    updatedAtMillis = now,
+                    modeId = modeId
+                )
+            )
+        }
+        settingsDataStore.markCarryoverMonthHandled(key)
         onLedgerDataChanged()
-        return true
+        return@withLock true
     }
 
     suspend fun copyPreviousMonthBudgets(targetYear: Int, targetMonth: Int): Int {
@@ -1312,23 +1353,67 @@ class SpendWiseRepository(
         return if (typeFilter != null) txs.count { it.type == typeFilter } else txs.size
     }
 
-    // Full JSON Backup & Restore
-    suspend fun createFullBackupJson(): String {
+    // Full or Month-Scoped JSON Backup & Restore
+    suspend fun createFullBackupJson(targetMonth: YearMonth? = null): String {
         val now = System.currentTimeMillis()
         val settings = settingsDataStore.getSnapshot()
         val activeModeId = settingsDataStore.getActiveModeIdSnapshot()
         val handledCarryoverMonths = settingsDataStore.getHandledCarryoverMonthsSnapshot()
         val cats = categoryDao.getAllSnapshot()
-        val txs = transactionDao.getAllIncludingDeletedSnapshot()
-        val bdgs = budgetDao.getAllSnapshot()
+        val allTxs = transactionDao.getAllIncludingDeletedSnapshot()
+        val allBdgs = budgetDao.getAllSnapshot()
         val modes = appModeDao.getAllSnapshot()
         val paymentMethods = customPaymentMethodDao.getAllSnapshot()
         val banks = userBankDao.getAllSnapshot()
-        val stockEntries = stockEntryDao.getAllSnapshot()
-        val loans = loanDao.getAllSnapshot()
-        val loanPayments = loanPaymentDao.getAllSnapshot()
-        val businessEntries = businessEntryDao.getAllSnapshot()
-        val modeRecords = modeRecordDao.getAllSnapshot()
+        val allStockEntries = stockEntryDao.getAllSnapshot()
+        val allLoans = loanDao.getAllSnapshot()
+        val allLoanPayments = loanPaymentDao.getAllSnapshot()
+        val allBusinessEntries = businessEntryDao.getAllSnapshot()
+        val allModeRecords = modeRecordDao.getAllSnapshot()
+
+        val monthRange = targetMonth?.let { ym ->
+            DateUtils.getPeriodRange(PeriodType.MONTH, ym.atDay(1), settings.firstDayOfWeek, ZoneId.systemDefault())
+        }
+        val txs = if (monthRange != null) {
+            allTxs.filter { it.timestampMillis >= monthRange.startMillis && it.timestampMillis < monthRange.endExclusiveMillis }
+        } else {
+            allTxs
+        }
+        val bdgs = if (targetMonth != null) {
+            allBdgs.filter { it.year == targetMonth.year && it.month == targetMonth.monthValue }
+        } else {
+            allBdgs
+        }
+        val stockEntries = if (monthRange != null) {
+            allStockEntries.filter { it.tradeDateMillis >= monthRange.startMillis && it.tradeDateMillis < monthRange.endExclusiveMillis }
+        } else {
+            allStockEntries
+        }
+        val loanPayments = if (monthRange != null) {
+            allLoanPayments.filter { it.paymentDateMillis >= monthRange.startMillis && it.paymentDateMillis < monthRange.endExclusiveMillis }
+        } else {
+            allLoanPayments
+        }
+        val loans = if (monthRange != null) {
+            val referencedLoanIds = loanPayments.map { it.loanId }.toSet()
+            allLoans.filter {
+                it.id in referencedLoanIds ||
+                    (it.startDateMillis >= monthRange.startMillis && it.startDateMillis < monthRange.endExclusiveMillis)
+            }
+        } else {
+            allLoans
+        }
+        val businessEntries = if (monthRange != null) {
+            allBusinessEntries.filter { it.dateMillis >= monthRange.startMillis && it.dateMillis < monthRange.endExclusiveMillis }
+        } else {
+            allBusinessEntries
+        }
+        val modeRecords = if (monthRange != null) {
+            allModeRecords.filter { it.dateMillis >= monthRange.startMillis && it.dateMillis < monthRange.endExclusiveMillis }
+        } else {
+            allModeRecords
+        }
+
         val json = BackupManager.exportToJson(
             settings = settings,
             categories = cats,
@@ -1344,9 +1429,12 @@ class SpendWiseRepository(
             loans = loans,
             loanPayments = loanPayments,
             businessEntries = businessEntries,
-            modeRecords = modeRecords
+            modeRecords = modeRecords,
+            backupMonth = targetMonth?.toString()
         )
-        settingsDataStore.setLastBackupTimestamp(now)
+        if (targetMonth == null) {
+            settingsDataStore.setLastBackupTimestamp(now)
+        }
         return json
     }
 
